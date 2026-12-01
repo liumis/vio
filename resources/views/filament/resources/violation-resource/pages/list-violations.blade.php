@@ -138,7 +138,7 @@
                 @endphp
                 <div wire:key="vday-{{ $dayKey }}" @class(['vio-acc-day', 'vio-acc-open' => $dayOpen, 'vio-acc-pending' => ($day['not_imported_count'] ?? 0) > 0])>
                     <div class="vio-acc-head">
-                        <button type="button" class="vio-acc-toggle" wire:click='toggleViolationGroup(@js($dayKey))'>
+                        <button type="button" class="vio-acc-toggle" wire:click="toggleViolationGroup('{{ addcslashes($dayKey, "\\'") }}')">
                             <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                 <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                             </svg>
@@ -167,7 +167,7 @@
                             type="button"
                             class="vio-acc-update-btn"
                             title="Check Wheelsys import status for this day"
-                            wire:click.stop='updateWheelsysStatus(@js($dayKey))'
+                            wire:click.stop="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')"
                             wire:loading.attr="disabled"
                             wire:loading.class="is-updating"
                             wire:target="updateWheelsysStatus"
@@ -191,7 +191,7 @@
                                 @endphp
                                 <div wire:key="vfile-{{ $fileKey }}" @class(['vio-acc', 'vio-acc-open' => $fileOpen, 'vio-acc-pending' => ($file['not_imported_count'] ?? 0) > 0])>
                                     <div class="vio-acc-head">
-                                        <button type="button" class="vio-acc-toggle" wire:click='toggleViolationGroup(@js($fileKey))'>
+                                        <button type="button" class="vio-acc-toggle" wire:click="toggleViolationGroup('{{ addcslashes($fileKey, "\\'") }}')">
                                             <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                                 <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                                             </svg>
@@ -217,7 +217,7 @@
                                             type="button"
                                             class="vio-acc-update-btn"
                                             title="Check Wheelsys import status for this file"
-                                            wire:click.stop='updateWheelsysStatus(@js($fileKey))'
+                                            wire:click.stop="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                             wire:loading.attr="disabled"
                                             wire:loading.class="is-updating"
                                             wire:target="updateWheelsysStatus"
@@ -245,7 +245,7 @@
                                                 @if ($readyInFile > 0)
                                                     <button
                                                         type="button"
-                                                        wire:click='selectReadyInFile(@js($fileKey))'
+                                                        wire:click="selectReadyInFile('{{ addcslashes($fileKey, "\\'") }}')"
                                                         class="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm"
                                                         style="background:#16a34a;border:0;cursor:pointer;"
                                                     >
@@ -254,7 +254,7 @@
                                                 @endif
                                                 <button
                                                     type="button"
-                                                    wire:click.stop='updateWheelsysStatus(@js($fileKey))'
+                                                    wire:click.stop="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                                     wire:loading.attr="disabled"
                                                     wire:loading.class="is-updating"
                                                     wire:target="updateWheelsysStatus"
