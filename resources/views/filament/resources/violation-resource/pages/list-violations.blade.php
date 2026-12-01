@@ -5,19 +5,24 @@
         .vio-v-tab.is-active { background:#fff; color:#0f172a; box-shadow:0 1px 2px rgba(15,23,42,.06), 0 0 0 1px rgba(226,232,240,.9); }
         .vio-acc-day { border-radius:16px; background:#fff; border:1px solid #cbd5e1; box-shadow:0 10px 28px rgba(34,58,78,.07); overflow:hidden; }
         .vio-acc-day + .vio-acc-day { margin-top:14px; }
-        .vio-acc-day > .vio-acc-head { width:100%; display:flex; align-items:center; gap:12px; text-align:left; padding:16px 18px; background:#f8fafc; border:0; cursor:pointer; }
+        .vio-acc-day > .vio-acc-head { width:100%; display:flex; align-items:center; gap:10px; text-align:left; padding:12px 14px 12px 10px; background:#f8fafc; border:0; }
         .vio-acc-day > .vio-acc-head:hover { background:#e8eef5; }
         .vio-acc-day-body { padding:10px 12px 12px; background:#f8fafc; border-top:1px solid #e2e8f0; }
         .vio-acc { border-radius:14px; background:#fff; border:1px solid #e2e8f0; box-shadow:0 4px 14px rgba(34,58,78,.04); overflow:hidden; }
         .vio-acc + .vio-acc { margin-top:8px; }
-        .vio-acc-head { width:100%; display:flex; align-items:center; gap:12px; text-align:left; padding:14px 16px; background:#f8fafc; border:0; cursor:pointer; }
+        .vio-acc-head { width:100%; display:flex; align-items:center; gap:10px; text-align:left; padding:10px 12px 10px 8px; background:#f8fafc; border:0; }
         .vio-acc-head:hover { background:#f1f5f9; }
+        .vio-acc-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:12px; text-align:left; border:0; background:transparent; cursor:pointer; padding:4px 6px; border-radius:8px; color:inherit; }
+        .vio-acc-toggle:hover { background:rgba(15,23,42,.04); }
+        .vio-acc-update-btn { flex-shrink:0; display:inline-flex; align-items:center; gap:4px; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:700; color:#92400e; background:#fef3c7; border:1px solid #fbbf24; cursor:pointer; white-space:nowrap; }
+        .vio-acc-update-btn:hover { background:#fde68a; }
+        .vio-acc-update-btn:disabled { opacity:.55; cursor:wait; }
         .vio-acc-chevron { width:1.1rem; height:1.1rem; color:#64748b; flex-shrink:0; transition:transform .15s ease; }
         .vio-acc-open .vio-acc-chevron, .vio-acc-day.vio-acc-open > .vio-acc-head .vio-acc-chevron { transform:rotate(90deg); }
         .vio-acc-title { font-size:13px; font-weight:700; color:#0f172a; }
         .vio-acc-day .vio-acc-title { font-size:15px; font-weight:800; }
         .vio-acc-sub { font-size:11px; color:#64748b; margin-top:2px; }
-        .vio-acc-count { margin-left:auto; font-size:11px; font-weight:700; color:#475569; background:#e2e8f0; border-radius:999px; padding:2px 9px; }
+        .vio-acc-count { flex-shrink:0; font-size:11px; font-weight:700; color:#475569; background:#e2e8f0; border-radius:999px; padding:2px 9px; }
         .vio-acc-imported-when { flex-shrink:0; font-size:12px; font-weight:800; color:#047857; font-variant-numeric:tabular-nums; white-space:nowrap; }
         .vio-acc-status { flex-shrink:0; font-size:11px; font-weight:700; border-radius:999px; padding:2px 9px; background:#ecfdf5; color:#047857; border:1px solid #86efac; }
         .vio-acc-body { border-top:1px solid #e2e8f0; }
@@ -115,32 +120,45 @@
                     $dayOpen = $this->isViolationGroupOpen($dayKey);
                 @endphp
                 <div wire:key="vday-{{ $dayKey }}" @class(['vio-acc-day', 'vio-acc-open' => $dayOpen, 'vio-acc-pending' => ($day['not_imported_count'] ?? 0) > 0])>
-                    <button type="button" class="vio-acc-head" wire:click='toggleViolationGroup(@js($dayKey))'>
-                        <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                            <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
-                        </svg>
-                        <div class="min-w-0">
-                            <div class="vio-acc-title truncate">{{ $day['title'] }}</div>
-                            <div class="vio-acc-sub truncate">{{ $day['subtitle'] }}</div>
-                        </div>
-                        @if (! empty($day['imported_at_label']))
-                            <span class="vio-acc-imported-when">{{ $day['imported_at_label'] }}</span>
-                        @endif
-                        @if (($day['not_imported_count'] ?? 0) > 0)
-                            <span class="vio-not-imported-badge" title="Still awaiting / missing in Wheelsys">
-                                {{ $day['not_imported_count'] }} not imported
-                            </span>
-                        @endif
-                        @if (($day['to_send_count'] ?? 0) > 0)
-                            <span class="vio-to-send-badge" title="Authority not informed">
-                                {{ $day['to_send_count'] }} not sent
-                            </span>
-                        @endif
-                        @if (($day['not_imported_count'] ?? 0) === 0)
-                            <span class="vio-acc-status">Imported</span>
-                        @endif
+                    <div class="vio-acc-head">
+                        <button type="button" class="vio-acc-toggle" wire:click='toggleViolationGroup(@js($dayKey))'>
+                            <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
+                            </svg>
+                            <div class="min-w-0">
+                                <div class="vio-acc-title truncate">{{ $day['title'] }}</div>
+                                <div class="vio-acc-sub truncate">{{ $day['subtitle'] }}</div>
+                            </div>
+                            @if (! empty($day['imported_at_label']))
+                                <span class="vio-acc-imported-when">{{ $day['imported_at_label'] }}</span>
+                            @endif
+                            @if (($day['not_imported_count'] ?? 0) > 0)
+                                <span class="vio-not-imported-badge" title="Still awaiting / missing in Wheelsys">
+                                    {{ $day['not_imported_count'] }} not imported
+                                </span>
+                            @endif
+                            @if (($day['to_send_count'] ?? 0) > 0)
+                                <span class="vio-to-send-badge" title="Authority not informed">
+                                    {{ $day['to_send_count'] }} not sent
+                                </span>
+                            @endif
+                            @if (($day['not_imported_count'] ?? 0) === 0)
+                                <span class="vio-acc-status">Imported</span>
+                            @endif
+                        </button>
+                        <button
+                            type="button"
+                            class="vio-acc-update-btn"
+                            title="Check Wheelsys import status for this day"
+                            wire:click='updateWheelsysStatus(@js($dayKey))'
+                            wire:loading.attr="disabled"
+                            wire:target="updateWheelsysStatus"
+                        >
+                            <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
+                            <span wire:loading wire:target="updateWheelsysStatus">Updating…</span>
+                        </button>
                         <span class="vio-acc-count">{{ $day['fine_count'] }}</span>
-                    </button>
+                    </div>
 
                     @if ($dayOpen)
                         <div class="vio-acc-day-body">
@@ -151,29 +169,42 @@
                                     $logs = $file['logs'];
                                 @endphp
                                 <div wire:key="vfile-{{ $fileKey }}" @class(['vio-acc', 'vio-acc-open' => $fileOpen, 'vio-acc-pending' => ($file['not_imported_count'] ?? 0) > 0])>
-                                    <button type="button" class="vio-acc-head" wire:click='toggleViolationGroup(@js($fileKey))'>
-                                        <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                                            <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
-                                        </svg>
-                                        <div class="min-w-0">
-                                            <div class="vio-acc-title truncate">{{ $file['title'] }}</div>
-                                            <div class="vio-acc-sub truncate">{{ $file['subtitle'] }}</div>
-                                        </div>
-                                        @if (! empty($file['imported_at_label']) && ($file['not_imported_count'] ?? 0) === 0)
-                                            <span class="vio-acc-imported-when">{{ $file['imported_at_label'] }}</span>
-                                        @endif
-                                        @if (($file['not_imported_count'] ?? 0) > 0)
-                                            <span class="vio-not-imported-badge" title="Still awaiting / missing in Wheelsys">
-                                                {{ $file['not_imported_count'] }} not imported
-                                            </span>
-                                        @endif
-                                        @if (($file['to_send_count'] ?? 0) > 0)
-                                            <span class="vio-to-send-badge" title="Authority not informed">
-                                                {{ $file['to_send_count'] }} not sent
-                                            </span>
-                                        @endif
+                                    <div class="vio-acc-head">
+                                        <button type="button" class="vio-acc-toggle" wire:click='toggleViolationGroup(@js($fileKey))'>
+                                            <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                                <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
+                                            </svg>
+                                            <div class="min-w-0">
+                                                <div class="vio-acc-title truncate">{{ $file['title'] }}</div>
+                                                <div class="vio-acc-sub truncate">{{ $file['subtitle'] }}</div>
+                                            </div>
+                                            @if (! empty($file['imported_at_label']) && ($file['not_imported_count'] ?? 0) === 0)
+                                                <span class="vio-acc-imported-when">{{ $file['imported_at_label'] }}</span>
+                                            @endif
+                                            @if (($file['not_imported_count'] ?? 0) > 0)
+                                                <span class="vio-not-imported-badge" title="Still awaiting / missing in Wheelsys">
+                                                    {{ $file['not_imported_count'] }} not imported
+                                                </span>
+                                            @endif
+                                            @if (($file['to_send_count'] ?? 0) > 0)
+                                                <span class="vio-to-send-badge" title="Authority not informed">
+                                                    {{ $file['to_send_count'] }} not sent
+                                                </span>
+                                            @endif
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="vio-acc-update-btn"
+                                            title="Check Wheelsys import status for this file"
+                                            wire:click='updateWheelsysStatus(@js($fileKey))'
+                                            wire:loading.attr="disabled"
+                                            wire:target="updateWheelsysStatus"
+                                        >
+                                            <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
+                                            <span wire:loading wire:target="updateWheelsysStatus">Updating…</span>
+                                        </button>
                                         <span class="vio-acc-count">{{ count($logs) }}</span>
-                                    </button>
+                                    </div>
 
                                     @if ($fileOpen)
                                         <div class="vio-acc-body">

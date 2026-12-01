@@ -345,9 +345,11 @@ class ListViolations extends ListRecords
     }
 
     /**
-     * Confirm selected (or all awaiting) fines exist in Wheelsys — first+last bookends per file.
+     * Confirm selected (or scoped day/file) fines exist in Wheelsys — first+last bookends per file.
+     *
+     * @param  string|null  $scopeKey  file:{batch} | day:{Y-m-d|unknown} | null (selection / all awaiting)
      */
-    public function updateWheelsysStatus(?string $fileKey = null): void
+    public function updateWheelsysStatus(?string $scopeKey = null): void
     {
         $ids = array_values(array_filter(array_map('intval', $this->selectedReplyIds)));
 
@@ -367,14 +369,33 @@ class ListViolations extends ListRecords
                     });
             });
 
-        if ($fileKey !== null && str_starts_with($fileKey, 'file:')) {
-            $batch = substr($fileKey, strlen('file:'));
+        if ($scopeKey !== null && str_starts_with($scopeKey, 'file:')) {
+            $batch = substr($scopeKey, strlen('file:'));
             if (str_starts_with($batch, '__nofile__')) {
                 $id = (int) substr($batch, strlen('__nofile__'));
                 $query->whereKey($id);
             } else {
                 $query->where('wheels_export_batch', $batch);
             }
+        } elseif ($scopeKey !== null && str_starts_with($scopeKey, 'day:')) {
+            [$batches, $nofileIds] = $this->batchesForDayKey($scopeKey);
+            if ($batches === [] && $nofileIds === []) {
+                Notification::make()
+                    ->warning()
+                    ->title('Nothing to update')
+                    ->body('No import files found for this day.')
+                    ->send();
+
+                return;
+            }
+            $query->where(function ($q) use ($batches, $nofileIds): void {
+                if ($batches !== []) {
+                    $q->orWhereIn('wheels_export_batch', $batches);
+                }
+                if ($nofileIds !== []) {
+                    $q->orWhereIn('id', $nofileIds);
+                }
+            });
         } elseif ($ids !== []) {
             $query->whereIn('id', $ids);
         }
@@ -422,6 +443,39 @@ class ListViolations extends ListRecords
             $notification->warning();
         }
         $notification->send();
+    }
+
+    /**
+     * @return array{0: list<string>, 1: list<int>}
+     */
+    private function batchesForDayKey(string $dayKey): array
+    {
+        $batches = [];
+        $nofileIds = [];
+
+        foreach ($this->violationDayGroups as $day) {
+            if ((string) ($day['key'] ?? '') !== $dayKey) {
+                continue;
+            }
+            foreach ($day['files'] ?? [] as $file) {
+                $fileKey = (string) ($file['key'] ?? '');
+                if (! str_starts_with($fileKey, 'file:')) {
+                    continue;
+                }
+                $batch = substr($fileKey, strlen('file:'));
+                if (str_starts_with($batch, '__nofile__')) {
+                    $id = (int) substr($batch, strlen('__nofile__'));
+                    if ($id > 0) {
+                        $nofileIds[] = $id;
+                    }
+                } elseif ($batch !== '') {
+                    $batches[] = $batch;
+                }
+            }
+            break;
+        }
+
+        return [array_values(array_unique($batches)), array_values(array_unique($nofileIds))];
     }
 
     public function sendSelectedReadyReplies(): void
