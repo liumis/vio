@@ -4,15 +4,15 @@
         <template x-teleport="body">
             <div
                 wire:loading.flex
-                wire:target="findRentalsSelected, openDetails, searchWheelsys"
+                wire:target="openDetails, searchWheelsys"
                 class="vio-busy-overlay"
                 aria-live="polite"
                 aria-busy="true"
             >
                 <div class="vio-busy-card">
                     <div class="vio-busy-spinner"></div>
-                    <p class="vio-busy-title">Looking up rentals…</p>
-                    <p class="vio-busy-sub">Ieškom — palaukite, nieko nespauskite.</p>
+                    <p class="vio-busy-title">Working…</p>
+                    <p class="vio-busy-sub">Palaukite — kraunama.</p>
                 </div>
             </div>
         </template>
@@ -314,6 +314,19 @@
             Continue in
             <a href="{{ \App\Filament\Pages\WheelsExcelExport::getUrl() }}">To Wheelsys</a>.
         </p>
+
+        @if ($this->hasLookupQueue)
+            <div
+                wire:poll.2s="processNextLookupInQueue"
+                class="mt-3 rounded-lg px-3 py-2 text-sm"
+                style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#e2e8f0;"
+                aria-live="polite"
+            >
+                Looking up drivers in queue —
+                <strong style="color:#fff;">{{ count($lookupQueueIds) }}</strong> left.
+                You can keep working.
+            </div>
+        @endif
     </div>
 
     <form wire:submit="fetch" class="vio-toolbar">
@@ -631,6 +644,8 @@
                                             <span class="vio-chip vio-chip-indigo">Already have · Ready</span>
                                         @elseif (! empty($row['in_vio']) && $lookup === 'found')
                                             <span class="vio-chip vio-chip-ok">Already have · Found</span>
+                                        @elseif ($lookup === 'queued')
+                                            <span class="vio-chip vio-chip-sky" title="{{ $row['lookup_detail'] ?? 'Queued' }}">Queued · looking up…</span>
                                         @elseif ($lookup === 'needs_review')
                                             <span class="vio-chip vio-chip-critical" title="{{ $row['lookup_detail'] ?? 'Multiple drivers that day' }}">Needs review · multi driver</span>
                                         @elseif ($lookup === 'not_found' && is_array($lookupGap))
@@ -669,9 +684,9 @@
                     </p>
                     <x-filament::button size="sm" color="gray" wire:click="toggleSelectAll">All / None</x-filament::button>
                     <span class="hidden h-5 w-px bg-slate-200 sm:block"></span>
-                    <x-filament::button size="sm" color="primary" wire:click="findRentalsSelected" wire:loading.attr="disabled" wire:target="findRentalsSelected, openDetails, searchWheelsys">
+                    <x-filament::button size="sm" color="primary" wire:click="findRentalsSelected" wire:loading.attr="disabled" wire:target="findRentalsSelected">
                         <span wire:loading.remove wire:target="findRentalsSelected">Find driver</span>
-                        <span wire:loading wire:target="findRentalsSelected">Looking up…</span>
+                        <span wire:loading wire:target="findRentalsSelected">Queueing…</span>
                     </x-filament::button>
                 </div>
             </div>

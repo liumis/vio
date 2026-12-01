@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Jobs\LookupIncomingFineRentalJob;
 use App\Models\Authority;
 use App\Models\EmailSetting;
 use App\Models\FineProcessLog;
@@ -102,6 +103,13 @@ class IncomingFines extends Page implements HasForms
      * @var list<string>
      */
     public array $selectedIds = [];
+
+    /**
+     * Graph message ids waiting for rental/driver lookup (drained one-by-one via poll).
+     *
+     * @var list<string>
+     */
+    public array $lookupQueueIds = [];
 
     public ?int $previewIndex = null;
 
@@ -571,58 +579,145 @@ class IncomingFines extends Page implements HasForms
             return;
         }
 
-        $found = 0;
-        $missing = 0;
-        $errors = 0;
-        $gapTallies = [];
+        $queued = 0;
+        $userId = Auth::id();
 
         foreach ($indexes as $index) {
-            try {
-                $this->applyLookupToRow($index);
-                if (($this->results[$index]['lookup_status'] ?? '') === 'found') {
-                    $found++;
-                } else {
-                    $missing++;
-                    foreach ((array) ($this->results[$index]['lookup_missing'] ?? []) as $gap) {
-                        $gap = trim((string) $gap);
-                        if ($gap === '') {
-                            continue;
-                        }
-                        $gapTallies[$gap] = ($gapTallies[$gap] ?? 0) + 1;
+            $row = $this->results[$index] ?? null;
+            if (! is_array($row)) {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? ''));
+            if ($id === '') {
+                continue;
+            }
+
+            $this->results[$index]['lookup_status'] = 'queued';
+            $this->results[$index]['lookup_detail'] = 'Queued — waiting…';
+            $this->results[$index]['lookup_missing'] = [];
+            $this->persistLookupQueuedStub($row, $userId);
+
+            // Background worker if queue ≠ sync (php artisan queue:work). UI poll drains otherwise.
+            if (config('queue.default') !== 'sync') {
+                LookupIncomingFineRentalJob::dispatch($row, $userId ? (int) $userId : null);
+            }
+
+            if (! in_array($id, $this->lookupQueueIds, true)) {
+                $this->lookupQueueIds[] = $id;
+            }
+            $queued++;
+        }
+
+        $this->selectedIds = [];
+
+        Notification::make()
+            ->success()
+            ->title($queued.' lookup(s) queued')
+            ->body('Processing in the background — you can keep working. Status updates as each finishes.')
+            ->send();
+    }
+
+    /**
+     * Drain one queued lookup per poll tick (UI stays usable).
+     * When database queue workers are available, jobs may finish first — we then only refresh from DB.
+     */
+    public function processNextLookupInQueue(): void
+    {
+        if ($this->lookupQueueIds === []) {
+            return;
+        }
+
+        // Prefer DB results if a worker already finished the job.
+        $this->enrichResultsFromDb();
+        $this->lookupQueueIds = array_values(array_filter(
+            $this->lookupQueueIds,
+            function (string $id): bool {
+                foreach ($this->results as $row) {
+                    if ((string) ($row['id'] ?? '') !== $id) {
+                        continue;
                     }
+
+                    return ($row['lookup_status'] ?? '') === 'queued';
                 }
-            } catch (Throwable $e) {
-                $errors++;
-                $this->results[$index]['lookup_status'] = 'not_found';
-                $this->results[$index]['lookup_detail'] = $e->getMessage();
-                $this->results[$index]['lookup_missing'] = ['error'];
+
+                return false;
+            }
+        ));
+
+        if ($this->lookupQueueIds === []) {
+            return;
+        }
+
+        $id = array_shift($this->lookupQueueIds);
+        $index = $this->indexForMessageId($id);
+        if ($index === null) {
+            return;
+        }
+
+        if (($this->results[$index]['lookup_status'] ?? '') !== 'queued') {
+            return;
+        }
+
+        try {
+            $this->results[$index]['lookup_detail'] = 'Looking up…';
+            $this->applyLookupToRow($index);
+        } catch (Throwable $e) {
+            $this->results[$index]['lookup_status'] = 'not_found';
+            $this->results[$index]['lookup_detail'] = $e->getMessage();
+            $this->results[$index]['lookup_missing'] = ['error'];
+        }
+    }
+
+    public function getHasLookupQueueProperty(): bool
+    {
+        return $this->lookupQueueIds !== [];
+    }
+
+    private function indexForMessageId(string $messageId): ?int
+    {
+        foreach ($this->results as $index => $row) {
+            if ((string) ($row['id'] ?? '') === $messageId) {
+                return (int) $index;
             }
         }
 
-        $gapHint = '';
-        if ($gapTallies !== []) {
-            $labels = IncomingFineLookup::missingLabels();
-            arsort($gapTallies);
-            $parts = [];
-            foreach (array_slice($gapTallies, 0, 4, true) as $key => $count) {
-                $parts[] = ($labels[$key] ?? $key).($count > 1 ? " ×{$count}" : '');
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function persistLookupQueuedStub(array $row, mixed $userId): void
+    {
+        $messageId = trim((string) ($row['id'] ?? ''));
+        if ($messageId === '') {
+            return;
+        }
+
+        try {
+            $log = FineProcessLog::query()->firstOrNew(['graph_message_id' => $messageId]);
+            if (in_array($log->status, ['lookup_found', 'sent', 'lookup_ambiguous'], true)
+                || $log->wheels_export_status === FineProcessLog::WHEELS_EXPORT_EXPORTED) {
+                return;
             }
-            $gapHint = ' · gaps: '.implode(', ', $parts);
-        }
 
-        $notification = Notification::make()
-            ->title('Saved to VIO DB')
-            ->body("Found {$found} · not found {$missing}"
-                .($errors > 0 ? " · errors {$errors}" : '')
-                .$gapHint
-                .' · next: Wheelsys import');
-
-        if ($missing > 0 || $errors > 0) {
-            $notification->warning();
-        } else {
-            $notification->success();
+            $log->fill([
+                'mailbox' => $log->mailbox ?: app(MicrosoftGraphInbox::class)->mailbox(),
+                'from_email' => $row['from_email'] ?? $log->from_email,
+                'subject' => $row['subject'] ?? $log->subject,
+                'received_at' => filled($row['received_at'] ?? null)
+                    ? \Illuminate\Support\Carbon::parse((string) $row['received_at'])
+                    : $log->received_at,
+                'authority_id' => $row['authority_id'] ?? $log->authority_id,
+                'authority_name' => (($row['authority_name'] ?? '—') !== '—' ? $row['authority_name'] : $log->authority_name),
+                'status' => 'lookup_queued',
+                'processed_by' => $userId ?? $log->processed_by,
+                'workflow' => array_merge(is_array($log->workflow) ? $log->workflow : [], [
+                    'steps' => [['key' => 'lookup', 'ok' => false, 'detail' => 'Queued — waiting…']],
+                ]),
+            ])->save();
+        } catch (Throwable) {
         }
-        $notification->send();
     }
 
     /**
@@ -656,6 +751,7 @@ class IncomingFines extends Page implements HasForms
             }
 
             $lookup = match (true) {
+                $log->status === 'lookup_queued' => 'queued',
                 $log->status === 'lookup_ambiguous'
                     || $log->wheels_export_status === FineProcessLog::WHEELS_EXPORT_NEEDS_REVIEW => 'needs_review',
                 $log->status === 'lookup_found'
@@ -677,7 +773,10 @@ class IncomingFines extends Page implements HasForms
             $lookupMissing = is_array($log->workflow['lookup_missing'] ?? null)
                 ? array_values(array_map('strval', $log->workflow['lookup_missing']))
                 : [];
-            if ($lookup === 'needs_review') {
+            if ($lookup === 'queued') {
+                $lookupDetail = 'Queued — waiting…';
+                $lookupMissing = [];
+            } elseif ($lookup === 'needs_review') {
                 $ambiguous = is_array($log->workflow['ambiguous_drivers'] ?? null)
                     ? $log->workflow['ambiguous_drivers']
                     : [];
@@ -736,7 +835,15 @@ class IncomingFines extends Page implements HasForms
         }
 
         try {
-            if (($row['lookup_status'] ?? null) === null) {
+            if (in_array($row['lookup_status'] ?? null, [null, 'queued'], true)) {
+                // Prefer finishing this row now if opened from Details while still queued.
+                $msgId = trim((string) ($row['id'] ?? ''));
+                if ($msgId !== '') {
+                    $this->lookupQueueIds = array_values(array_filter(
+                        $this->lookupQueueIds,
+                        static fn (string $id): bool => $id !== $msgId
+                    ));
+                }
                 $this->applyLookupToRow($index);
                 $row = $this->results[$index];
             }
