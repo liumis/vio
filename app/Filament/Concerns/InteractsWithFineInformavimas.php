@@ -9,7 +9,6 @@ use App\Support\IncomingFineReplyBuilder;
 use App\Support\IncomingFineReplySender;
 use App\Support\MicrosoftGraphInbox;
 use App\Support\WheelsysClient;
-use App\Support\WheelsysRentalDocumentArchiver;
 use App\Support\WheelsysTrafficViolationExcelExporter;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
@@ -305,24 +304,19 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        $logId = (int) $log->id;
+        if (! filled($log->rental_id)) {
+            Notification::make()->warning()->title('No rental id')->body('Select a Wheelsys rental first.')->send();
+
+            return;
+        }
+
         Notification::make()
             ->info()
-            ->title('RNT fetch started')
+            ->title('RNT fetch queued')
             ->body('Downloading in the background — click Retest attach in a few seconds.')
             ->send();
 
-        dispatch(function () use ($logId): void {
-            $fresh = FineProcessLog::query()->find($logId);
-            if (! $fresh) {
-                return;
-            }
-            try {
-                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
-            } catch (Throwable) {
-                // Operator retests attach; failure surfaces there / next Fetch.
-            }
-        })->afterResponse();
+        $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false);
     }
 
     public function openTemplateEditor(): void
@@ -737,6 +731,12 @@ trait InteractsWithFineInformavimas
             'ticket_date' => filled($row['ticket_date'] ?? null) ? (string) $row['ticket_date'] : $log->ticket_date,
             'workflow' => $workflow,
         ])->save();
+
+        try {
+            $log->fresh()?->queueRentalContractArchiveIfNeeded();
+        } catch (Throwable) {
+            // Non-fatal.
+        }
 
         if (is_array($this->previewDraft)) {
             $this->previewDraft['agr_no'] = $log->agr_no;

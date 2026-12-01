@@ -269,4 +269,53 @@ class FineProcessLog extends Model
     {
         return $this->belongsTo(User::class, 'processed_by');
     }
+
+    /**
+     * Julianus (and similar): reply must include the rental contract (RNT).
+     */
+    public function needsRentalContract(): bool
+    {
+        $this->loadMissing('authority');
+
+        if ($this->authority?->requiresContract() === true) {
+            return true;
+        }
+
+        return str_contains(
+            mb_strtolower((string) ($this->authority_name ?? ''), 'UTF-8'),
+            'julianus'
+        );
+    }
+
+    /**
+     * Queue background RNT archive when rental is known.
+     * By default only for authorities that require a contract (Find driver auto-path).
+     * Returns true when a job was dispatched.
+     */
+    public function queueRentalContractArchiveIfNeeded(bool $force = false, bool $onlyIfRequired = true): bool
+    {
+        if (! filled($this->rental_id)) {
+            return false;
+        }
+
+        if ($onlyIfRequired && ! $this->needsRentalContract()) {
+            return false;
+        }
+
+        if (! $force && $this->rntContractPdfSharePointUrls() !== []) {
+            return false;
+        }
+
+        \App\Jobs\ArchiveRentalDocumentsJob::dispatch((int) $this->id, $force);
+
+        try {
+            $workflow = is_array($this->workflow) ? $this->workflow : [];
+            $workflow['rnt_fetch_queued_at'] = now()->toIso8601String();
+            unset($workflow['rnt_fetch_error'], $workflow['rnt_fetch_failed_at']);
+            $this->forceFill(['workflow' => $workflow])->save();
+        } catch (\Throwable) {
+        }
+
+        return true;
+    }
 }

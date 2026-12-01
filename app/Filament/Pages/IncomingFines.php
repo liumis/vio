@@ -1559,6 +1559,12 @@ class IncomingFines extends Page implements HasForms
                 } catch (Throwable) {
                     // Non-fatal — document can be archived on Generate import.
                 }
+
+                try {
+                    $log->fresh()?->queueRentalContractArchiveIfNeeded();
+                } catch (Throwable) {
+                    // Non-fatal — manual Fetch contract still available later.
+                }
             }
         }
     }

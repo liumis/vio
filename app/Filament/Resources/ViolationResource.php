@@ -11,7 +11,6 @@ use App\Support\IncomingFineReplyBuilder;
 use App\Support\IncomingFineReplySender;
 use App\Support\InformavimoTerminas;
 use App\Support\WheelsysLoginBridge;
-use App\Support\WheelsysRentalDocumentArchiver;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Notifications\Notification;
@@ -344,23 +343,13 @@ class ViolationResource extends Resource
                     ->modalHeading('Fetch RNT documents')
                     ->modalDescription('Downloads Attached documents from Wheelsys rental and saves them into the fine SharePoint folder (…/{Reference}__{RNT}/).')
                     ->action(function (FineProcessLog $record): void {
-                        $logId = (int) $record->id;
                         Notification::make()
                             ->info()
-                            ->title('RNT fetch started')
+                            ->title('RNT fetch queued')
                             ->body('Running in the background — refresh the row in a few seconds.')
                             ->send();
 
-                        dispatch(function () use ($logId): void {
-                            $fresh = FineProcessLog::query()->find($logId);
-                            if (! $fresh) {
-                                return;
-                            }
-                            try {
-                                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
-                            } catch (Throwable) {
-                            }
-                        })->afterResponse();
+                        $record->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false);
                     }),
                 Tables\Actions\Action::make('chargeFailed')
                     ->label('Nepavyko nuskaičiuoti')

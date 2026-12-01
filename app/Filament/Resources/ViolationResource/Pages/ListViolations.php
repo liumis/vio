@@ -11,7 +11,6 @@ use App\Support\FineReplyReadiness;
 use App\Support\IncomingFineReplyBuilder;
 use App\Support\IncomingFineReplySender;
 use App\Support\WheelsysImportVerifier;
-use App\Support\WheelsysRentalDocumentArchiver;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
@@ -595,23 +594,19 @@ class ListViolations extends ListRecords
             return;
         }
 
-        $logId = (int) $log->id;
+        if (! filled($log->rental_id)) {
+            Notification::make()->warning()->title('No rental id')->body('Find driver / rental first.')->send();
+
+            return;
+        }
+
         Notification::make()
             ->info()
-            ->title('RNT fetch started')
+            ->title('RNT fetch queued')
             ->body('Running in the background — refresh in a few seconds.')
             ->send();
 
-        dispatch(function () use ($logId): void {
-            $fresh = FineProcessLog::query()->find($logId);
-            if (! $fresh) {
-                return;
-            }
-            try {
-                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
-            } catch (Throwable) {
-            }
-        })->afterResponse();
+        $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false);
     }
 
     protected function getHeaderActions(): array

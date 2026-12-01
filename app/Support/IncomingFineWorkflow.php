@@ -305,6 +305,14 @@ final class IncomingFineWorkflow
             // Non-fatal — Generate import / manual retry can archive later.
         }
 
+        if (! $ambiguous && filled($log->rental_id)) {
+            try {
+                $log->fresh()?->queueRentalContractArchiveIfNeeded();
+            } catch (Throwable) {
+                // Non-fatal.
+            }
+        }
+
         return [
             'message' => $message,
             'extract' => $extract,

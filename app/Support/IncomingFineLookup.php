@@ -249,6 +249,13 @@ final class IncomingFineLookup
             } catch (Throwable) {
                 // Non-fatal.
             }
+
+            // requires_contract authorities: start RNT download while operator continues the flow.
+            try {
+                $log->fresh()?->queueRentalContractArchiveIfNeeded();
+            } catch (Throwable) {
+                // Non-fatal — Informuoti Fetch contract remains available.
+            }
         }
 
         return [
