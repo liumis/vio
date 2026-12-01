@@ -116,7 +116,7 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        // Fast open: use stored workflow only (no sync Wheelsys/Graph/RNT). Heavy work → hydrateInformuotiExtras.
+        // Fast open: use stored workflow only (no sync Wheelsys/Graph/RNT). Heavy work → loadInformuotiExtras.
         $wheelsys = FineReplyReadiness::wheelsysFromLog($log);
         $wheelsys['vehicle'] = $wheelsys['vehicle'] ?? $log->vehicle;
         $wheelsys['driver'] = $wheelsys['driver'] ?? $log->driver_name;
@@ -179,8 +179,9 @@ trait InteractsWithFineInformavimas
 
     /**
      * Second paint: Graph inbound HTML + local file list (after modal is already open).
+     * Named load* (not hydrate*) so Livewire allows wire:init / direct calls.
      */
-    public function hydrateInformuotiExtras(): void
+    public function loadInformuotiExtras(): void
     {
         if (! $this->informuotiLogId) {
             return;

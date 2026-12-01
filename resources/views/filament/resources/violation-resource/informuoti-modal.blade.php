@@ -25,7 +25,7 @@
         class="fixed inset-0 flex items-start justify-center overflow-y-auto"
         style="z-index: 100; padding: 24px;"
         wire:key="informuoti-overlay-{{ $informuotiLogId ?? 'x' }}"
-        wire:init="hydrateInformuotiExtras"
+        wire:init="loadInformuotiExtras"
         x-data="{ tab: @js($defaultTab) }"
     >
         {{-- Dedicated backdrop: avoids wire:click.self closing the modal after Livewire re-renders on To/Subject blur. --}}
