@@ -166,14 +166,14 @@
                         <button
                             type="button"
                             class="vio-acc-update-btn"
-                            title="Check Wheelsys import status for this day"
+                            title="Check Wheelsys import status for this day only"
                             wire:click.stop="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')"
                             wire:loading.attr="disabled"
                             wire:loading.class="is-updating"
-                            wire:target="updateWheelsysStatus"
+                            wire:target="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')"
                         >
-                            <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                            <span wire:loading.remove wire:target="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')">Update status</span>
+                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')" style="display:none;align-items:center;gap:6px;">
                                 <span class="vio-acc-update-spin" aria-hidden="true"></span>
                                 Updating…
                             </span>
@@ -216,14 +216,14 @@
                                         <button
                                             type="button"
                                             class="vio-acc-update-btn"
-                                            title="Check Wheelsys import status for this file"
+                                            title="Check Wheelsys import status for this file only"
                                             wire:click.stop="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                             wire:loading.attr="disabled"
                                             wire:loading.class="is-updating"
-                                            wire:target="updateWheelsysStatus"
+                                            wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                         >
-                                            <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                                            <span wire:loading.remove wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')">Update status</span>
+                                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')" style="display:none;align-items:center;gap:6px;">
                                                 <span class="vio-acc-update-spin" aria-hidden="true"></span>
                                                 Updating…
                                             </span>
@@ -257,12 +257,12 @@
                                                     wire:click.stop="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                                     wire:loading.attr="disabled"
                                                     wire:loading.class="is-updating"
-                                                    wire:target="updateWheelsysStatus"
+                                                    wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')"
                                                     class="vio-acc-update-btn"
-                                                    title="Check Wheelsys import status for this file"
+                                                    title="Check Wheelsys import status for this file only"
                                                 >
-                                                    <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                                                    <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                                                    <span wire:loading.remove wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')">Update status</span>
+                                                    <span wire:loading.inline-flex wire:target="updateWheelsysStatus('{{ addcslashes($fileKey, "\\'") }}')" style="display:none;align-items:center;gap:6px;">
                                                         <span class="vio-acc-update-spin" aria-hidden="true"></span>
                                                         Updating…
                                                     </span>

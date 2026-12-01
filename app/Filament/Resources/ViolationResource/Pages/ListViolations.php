@@ -351,7 +351,36 @@ class ListViolations extends ListRecords
      */
     public function updateWheelsysStatus(?string $scopeKey = null): void
     {
-        $ids = array_values(array_filter(array_map('intval', $this->selectedReplyIds)));
+        $selectedIds = array_values(array_filter(array_map('intval', $this->selectedReplyIds)));
+        $scopeLabel = null;
+        $scopedIds = null;
+
+        if (is_string($scopeKey) && $scopeKey !== '') {
+            if (str_starts_with($scopeKey, 'day:') || str_starts_with($scopeKey, 'file:')) {
+                [$scopedIds, $scopeLabel] = $this->logIdsForViolationScope($scopeKey);
+                if ($scopedIds === []) {
+                    Notification::make()
+                        ->warning()
+                        ->title('Nothing to update')
+                        ->body($scopeLabel
+                            ? 'No fines found under '.$scopeLabel.'.'
+                            : 'No fines found for this header.')
+                        ->seconds(8)
+                        ->send();
+
+                    return;
+                }
+            } else {
+                Notification::make()
+                    ->danger()
+                    ->title('Update scope invalid')
+                    ->body('Unexpected scope: '.$scopeKey)
+                    ->seconds(8)
+                    ->send();
+
+                return;
+            }
+        }
 
         $query = FineProcessLog::query()
             ->where('wheels_export_status', FineProcessLog::WHEELS_EXPORT_EXPORTED)
@@ -369,36 +398,11 @@ class ListViolations extends ListRecords
                     });
             });
 
-        if ($scopeKey !== null && str_starts_with($scopeKey, 'file:')) {
-            $batch = substr($scopeKey, strlen('file:'));
-            if (str_starts_with($batch, '__nofile__')) {
-                $id = (int) substr($batch, strlen('__nofile__'));
-                $query->whereKey($id);
-            } else {
-                $query->where('wheels_export_batch', $batch);
-            }
-        } elseif ($scopeKey !== null && str_starts_with($scopeKey, 'day:')) {
-            [$batches, $nofileIds] = $this->batchesForDayKey($scopeKey);
-            if ($batches === [] && $nofileIds === []) {
-                Notification::make()
-                    ->warning()
-                    ->title('Nothing to update')
-                    ->body('No import files found for this day.')
-                    ->seconds(8)
-                    ->send();
-
-                return;
-            }
-            $query->where(function ($q) use ($batches, $nofileIds): void {
-                if ($batches !== []) {
-                    $q->orWhereIn('wheels_export_batch', $batches);
-                }
-                if ($nofileIds !== []) {
-                    $q->orWhereIn('id', $nofileIds);
-                }
-            });
-        } elseif ($ids !== []) {
-            $query->whereIn('id', $ids);
+        if ($scopedIds !== null) {
+            // Strict: only rows currently shown under this day/file header.
+            $query->whereIn('id', $scopedIds);
+        } elseif ($selectedIds !== []) {
+            $query->whereIn('id', $selectedIds);
         }
 
         $logs = $query->orderBy('id')->limit(200)->get();
@@ -407,9 +411,11 @@ class ListViolations extends ListRecords
             Notification::make()
                 ->warning()
                 ->title('Nothing to update')
-                ->body($ids !== []
-                    ? 'Selected rows are already Imported (or not in an import file).'
-                    : 'No awaiting / missing fines to check in Wheelsys.')
+                ->body($scopeLabel
+                    ? $scopeLabel.' — nothing awaiting / missing in Wheelsys.'
+                    : ($selectedIds !== []
+                        ? 'Selected rows are already Imported (or not in an import file).'
+                        : 'No awaiting / missing fines to check in Wheelsys.'))
                 ->seconds(8)
                 ->send();
 
@@ -435,6 +441,7 @@ class ListViolations extends ListRecords
             'skipped' => $result['skipped'],
             'batches' => $result['batches'] ?? 0,
             'checked' => $logs->count(),
+            'scope' => $scopeKey,
             'strategy' => 'bookends',
             'source' => 'violations',
         ]);
@@ -442,7 +449,8 @@ class ListViolations extends ListRecords
         $batchBit = ($result['batches'] ?? 0) > 0
             ? ' · '.$result['batches'].' file(s) via first+last'
             : '';
-        $body = 'Checked '.$logs->count().' fine(s): '.$result['verified'].' in Wheels · '.$result['missing'].' missing · '.$result['skipped'].' skipped'.$batchBit;
+        $scopeBit = $scopeLabel ? $scopeLabel.' · ' : '';
+        $body = $scopeBit.'Checked '.$logs->count().' fine(s): '.$result['verified'].' in Wheels · '.$result['missing'].' missing · '.$result['skipped'].' skipped'.$batchBit;
         $notification = Notification::make()
             ->title('Wheelsys status updated')
             ->body($body)
@@ -456,36 +464,50 @@ class ListViolations extends ListRecords
     }
 
     /**
-     * @return array{0: list<string>, 1: list<int>}
+     * Log ids currently rendered under a day:/file: accordion header.
+     *
+     * @return array{0: list<int>, 1: string|null}
      */
-    private function batchesForDayKey(string $dayKey): array
+    private function logIdsForViolationScope(string $scopeKey): array
     {
-        $batches = [];
-        $nofileIds = [];
+        $ids = [];
+        $label = null;
 
         foreach ($this->violationDayGroups as $day) {
-            if ((string) ($day['key'] ?? '') !== $dayKey) {
-                continue;
-            }
-            foreach ($day['files'] ?? [] as $file) {
-                $fileKey = (string) ($file['key'] ?? '');
-                if (! str_starts_with($fileKey, 'file:')) {
+            $dayKey = (string) ($day['key'] ?? '');
+
+            if (str_starts_with($scopeKey, 'day:')) {
+                if ($dayKey !== $scopeKey) {
                     continue;
                 }
-                $batch = substr($fileKey, strlen('file:'));
-                if (str_starts_with($batch, '__nofile__')) {
-                    $id = (int) substr($batch, strlen('__nofile__'));
-                    if ($id > 0) {
-                        $nofileIds[] = $id;
+                $label = (string) ($day['title'] ?? $scopeKey);
+                foreach ($day['files'] ?? [] as $file) {
+                    foreach ($file['logs'] ?? [] as $log) {
+                        if ($log instanceof FineProcessLog) {
+                            $ids[] = (int) $log->id;
+                        }
                     }
-                } elseif ($batch !== '') {
-                    $batches[] = $batch;
+                }
+                break;
+            }
+
+            if (str_starts_with($scopeKey, 'file:')) {
+                foreach ($day['files'] ?? [] as $file) {
+                    if ((string) ($file['key'] ?? '') !== $scopeKey) {
+                        continue;
+                    }
+                    $label = (string) ($file['title'] ?? $scopeKey);
+                    foreach ($file['logs'] ?? [] as $log) {
+                        if ($log instanceof FineProcessLog) {
+                            $ids[] = (int) $log->id;
+                        }
+                    }
+                    break 2;
                 }
             }
-            break;
         }
 
-        return [array_values(array_unique($batches)), array_values(array_unique($nofileIds))];
+        return [array_values(array_unique(array_filter($ids))), $label];
     }
 
     public function sendSelectedReadyReplies(): void
