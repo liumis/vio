@@ -14,9 +14,17 @@
         .vio-acc-head:hover { background:#f1f5f9; }
         .vio-acc-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:12px; text-align:left; border:0; background:transparent; cursor:pointer; padding:4px 6px; border-radius:8px; color:inherit; }
         .vio-acc-toggle:hover { background:rgba(15,23,42,.04); }
-        .vio-acc-update-btn { flex-shrink:0; display:inline-flex; align-items:center; gap:4px; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:700; color:#92400e; background:#fef3c7; border:1px solid #fbbf24; cursor:pointer; white-space:nowrap; }
+        .vio-acc-update-btn { flex-shrink:0; display:inline-flex; align-items:center; gap:4px; border-radius:8px; padding:6px 10px; font-size:11px; font-weight:700; color:#92400e; background:#fef3c7; border:1px solid #fbbf24; cursor:pointer; white-space:nowrap; transition:background .15s ease, box-shadow .15s ease, transform .1s ease; }
         .vio-acc-update-btn:hover { background:#fde68a; }
-        .vio-acc-update-btn:disabled { opacity:.55; cursor:wait; }
+        .vio-acc-update-btn:disabled,
+        .vio-acc-update-btn.is-updating { opacity:1; cursor:wait; background:#fbbf24; color:#78350f; box-shadow:0 0 0 3px rgba(251,191,36,.35); }
+        .vio-acc-update-btn .vio-acc-update-spin { width:12px; height:12px; border:2px solid rgba(120,53,15,.25); border-top-color:#78350f; border-radius:999px; animation:vio-acc-spin .7s linear infinite; }
+        @keyframes vio-acc-spin { to { transform:rotate(360deg); } }
+        .vio-acc-update-banner {
+            align-items:center; gap:10px; margin:0 0 12px; padding:10px 14px;
+            border-radius:12px; background:#fffbeb; border:1px solid #fbbf24; color:#92400e;
+            font-size:13px; font-weight:700;
+        }
         .vio-acc-chevron { width:1.1rem; height:1.1rem; color:#64748b; flex-shrink:0; transition:transform .15s ease; }
         .vio-acc-open .vio-acc-chevron, .vio-acc-day.vio-acc-open > .vio-acc-head .vio-acc-chevron { transform:rotate(90deg); }
         .vio-acc-title { font-size:13px; font-weight:700; color:#0f172a; }
@@ -110,6 +118,15 @@
     </div>
 
     <div x-show="mode === 'days'">
+        <div
+            wire:loading.flex
+            wire:target="updateWheelsysStatus"
+            class="vio-acc-update-banner"
+            style="display:none;"
+        >
+            <span class="vio-acc-update-spin" aria-hidden="true"></span>
+            Updating Wheelsys status…
+        </div>
         @php $dayGroups = $this->violationDayGroups; @endphp
         @if ($dayGroups === [])
             <p class="text-sm text-gray-500">No imported fines yet.</p>
@@ -150,12 +167,16 @@
                             type="button"
                             class="vio-acc-update-btn"
                             title="Check Wheelsys import status for this day"
-                            wire:click='updateWheelsysStatus(@js($dayKey))'
+                            wire:click.stop='updateWheelsysStatus(@js($dayKey))'
                             wire:loading.attr="disabled"
+                            wire:loading.class="is-updating"
                             wire:target="updateWheelsysStatus"
                         >
                             <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                            <span wire:loading wire:target="updateWheelsysStatus">Updating…</span>
+                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                                <span class="vio-acc-update-spin" aria-hidden="true"></span>
+                                Updating…
+                            </span>
                         </button>
                         <span class="vio-acc-count">{{ $day['fine_count'] }}</span>
                     </div>
@@ -196,12 +217,16 @@
                                             type="button"
                                             class="vio-acc-update-btn"
                                             title="Check Wheelsys import status for this file"
-                                            wire:click='updateWheelsysStatus(@js($fileKey))'
+                                            wire:click.stop='updateWheelsysStatus(@js($fileKey))'
                                             wire:loading.attr="disabled"
+                                            wire:loading.class="is-updating"
                                             wire:target="updateWheelsysStatus"
                                         >
                                             <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                                            <span wire:loading wire:target="updateWheelsysStatus">Updating…</span>
+                                            <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                                                <span class="vio-acc-update-spin" aria-hidden="true"></span>
+                                                Updating…
+                                            </span>
                                         </button>
                                         <span class="vio-acc-count">{{ count($logs) }}</span>
                                     </div>
@@ -229,14 +254,18 @@
                                                 @endif
                                                 <button
                                                     type="button"
-                                                    wire:click='updateWheelsysStatus(@js($fileKey))'
+                                                    wire:click.stop='updateWheelsysStatus(@js($fileKey))'
                                                     wire:loading.attr="disabled"
+                                                    wire:loading.class="is-updating"
                                                     wire:target="updateWheelsysStatus"
-                                                    class="inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-amber-900 shadow-sm"
-                                                    style="background:#fef3c7;border:1px solid #fbbf24;cursor:pointer;"
+                                                    class="vio-acc-update-btn"
+                                                    title="Check Wheelsys import status for this file"
                                                 >
                                                     <span wire:loading.remove wire:target="updateWheelsysStatus">Update status</span>
-                                                    <span wire:loading wire:target="updateWheelsysStatus">Updating…</span>
+                                                    <span wire:loading.inline-flex wire:target="updateWheelsysStatus" style="display:none;align-items:center;gap:6px;">
+                                                        <span class="vio-acc-update-spin" aria-hidden="true"></span>
+                                                        Updating…
+                                                    </span>
                                                 </button>
                                             </div>
                                             <div class="overflow-x-auto">

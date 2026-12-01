@@ -384,6 +384,7 @@ class ListViolations extends ListRecords
                     ->warning()
                     ->title('Nothing to update')
                     ->body('No import files found for this day.')
+                    ->seconds(8)
                     ->send();
 
                 return;
@@ -409,6 +410,7 @@ class ListViolations extends ListRecords
                 ->body($ids !== []
                     ? 'Selected rows are already Imported (or not in an import file).'
                     : 'No awaiting / missing fines to check in Wheelsys.')
+                ->seconds(8)
                 ->send();
 
             return;
@@ -417,7 +419,12 @@ class ListViolations extends ListRecords
         try {
             $result = app(WheelsysImportVerifier::class)->verifyMany($logs, Auth::id());
         } catch (Throwable $e) {
-            Notification::make()->danger()->title('Update Wheelsys status failed')->body($e->getMessage())->send();
+            Notification::make()
+                ->danger()
+                ->title('Update Wheelsys status failed')
+                ->body($e->getMessage())
+                ->seconds(12)
+                ->send();
 
             return;
         }
@@ -435,8 +442,11 @@ class ListViolations extends ListRecords
         $batchBit = ($result['batches'] ?? 0) > 0
             ? ' · '.$result['batches'].' file(s) via first+last'
             : '';
-        $body = $result['verified'].' in Wheels · '.$result['missing'].' missing · '.$result['skipped'].' skipped'.$batchBit;
-        $notification = Notification::make()->title('Wheelsys status updated')->body($body);
+        $body = 'Checked '.$logs->count().' fine(s): '.$result['verified'].' in Wheels · '.$result['missing'].' missing · '.$result['skipped'].' skipped'.$batchBit;
+        $notification = Notification::make()
+            ->title('Wheelsys status updated')
+            ->body($body)
+            ->seconds(10);
         if ($result['verified'] > 0 && $result['missing'] === 0) {
             $notification->success();
         } else {
