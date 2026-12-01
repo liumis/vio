@@ -13,6 +13,7 @@ use App\Support\WheelsysRentalDocumentArchiver;
 use App\Support\WheelsysTrafficViolationExcelExporter;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -137,7 +138,7 @@ trait InteractsWithFineInformavimas
         ]);
 
         $this->informuotiLogId = $log->id;
-        $this->previewDraft = $draft;
+        $this->previewDraft = $this->compressPreviewDraft($draft);
         $this->previewMessage = [
             'id' => $log->graph_message_id,
             'from_email' => $log->from_email,
@@ -167,6 +168,7 @@ trait InteractsWithFineInformavimas
 
     public function closeInformuoti(): void
     {
+        $this->forgetInformuotiCaches();
         $this->showInformuoti = false;
         $this->informuotiLogId = null;
         $this->previewDraft = null;
@@ -182,6 +184,19 @@ trait InteractsWithFineInformavimas
         $this->sendAttachmentPreview = null;
         $this->sendAttachmentSelected = [];
         $this->sendAttachmentKnownKeys = [];
+    }
+
+    /**
+     * Keep huge inbound HTML / draft HTML out of the Livewire snapshot so editing To/Subject
+     * on Julianus/JUDU (large mails) does not blow the request and kick the operator out.
+     */
+    public function dehydrate(): void
+    {
+        $this->sourceMailHtml = '';
+        $this->sourceExtractText = '';
+        if (is_array($this->previewDraft)) {
+            $this->previewDraft = $this->compressPreviewDraft($this->previewDraft);
+        }
     }
 
     public function refreshSendAttachmentPreview(): void
@@ -296,7 +311,10 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        $this->previewDraft = app(IncomingFineReplyBuilder::class)->refreshHtml($this->previewDraft);
+        $draft = $this->expandPreviewDraft($this->previewDraft);
+        $this->previewDraft = $this->compressPreviewDraft(
+            app(IncomingFineReplyBuilder::class)->refreshHtml($draft ?? $this->previewDraft)
+        );
     }
 
     public function clearSearchTicketDate(): void
@@ -400,7 +418,9 @@ trait InteractsWithFineInformavimas
         }
 
         try {
-            $this->previewDraft = app(IncomingFineReplyBuilder::class)->build($this->previewMessage, $row);
+            $this->previewDraft = $this->compressPreviewDraft(
+                app(IncomingFineReplyBuilder::class)->build($this->previewMessage, $row)
+            );
             $this->persistInformuotiSelection($row);
             $this->refreshInformuotiReadiness($row);
             if ($notify) {
@@ -490,8 +510,9 @@ trait InteractsWithFineInformavimas
         }
 
         try {
-            $draft = app(IncomingFineReplyBuilder::class)->refreshHtml($this->previewDraft);
-            $this->previewDraft = $draft;
+            $draft = $this->expandPreviewDraft($this->previewDraft) ?? $this->previewDraft;
+            $draft = app(IncomingFineReplyBuilder::class)->refreshHtml($draft);
+            $this->previewDraft = $this->compressPreviewDraft($draft);
 
             $missing = is_array($draft['missing_fields'] ?? null) ? $draft['missing_fields'] : [];
             $log = $this->informuotiLogId
@@ -719,26 +740,121 @@ trait InteractsWithFineInformavimas
         return $date.'T00:00';
     }
 
+    /**
+     * @param  array<string, mixed>  $draft
+     * @return array<string, mixed>
+     */
+    private function compressPreviewDraft(array $draft): array
+    {
+        $html = (string) ($draft['body_html'] ?? '');
+        if ($html !== '' && $this->informuotiLogId) {
+            Cache::put($this->informuotiDraftHtmlCacheKey(), $html, now()->addHours(2));
+        }
+        $draft['body_html'] = '';
+
+        return $draft;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $draft
+     * @return array<string, mixed>|null
+     */
+    private function expandPreviewDraft(?array $draft): ?array
+    {
+        if (! is_array($draft)) {
+            return null;
+        }
+
+        if (($draft['body_html'] ?? '') === '' && $this->informuotiLogId) {
+            $cached = Cache::get($this->informuotiDraftHtmlCacheKey());
+            if (is_string($cached) && $cached !== '') {
+                $draft['body_html'] = $cached;
+            }
+        }
+
+        return $draft;
+    }
+
+    public function previewDraftForView(): ?array
+    {
+        return $this->expandPreviewDraft($this->previewDraft);
+    }
+
+    public function sourceMailHtmlForView(): string
+    {
+        if ($this->sourceMailHtml !== '') {
+            return $this->sourceMailHtml;
+        }
+
+        if (! $this->informuotiLogId) {
+            return '';
+        }
+
+        return (string) Cache::get($this->informuotiSourceHtmlCacheKey(), '');
+    }
+
+    public function sourceExtractTextForView(): string
+    {
+        if ($this->sourceExtractText !== '') {
+            return $this->sourceExtractText;
+        }
+
+        if (! $this->informuotiLogId) {
+            return '';
+        }
+
+        return (string) Cache::get($this->informuotiExtractCacheKey(), '');
+    }
+
+    private function informuotiDraftHtmlCacheKey(): string
+    {
+        return 'vio:informuoti:draft-html:'.(int) $this->informuotiLogId;
+    }
+
+    private function informuotiSourceHtmlCacheKey(): string
+    {
+        return 'vio:informuoti:source-html:'.(int) $this->informuotiLogId;
+    }
+
+    private function informuotiExtractCacheKey(): string
+    {
+        return 'vio:informuoti:extract:'.(int) $this->informuotiLogId;
+    }
+
+    private function forgetInformuotiCaches(): void
+    {
+        if (! $this->informuotiLogId) {
+            return;
+        }
+
+        Cache::forget($this->informuotiDraftHtmlCacheKey());
+        Cache::forget($this->informuotiSourceHtmlCacheKey());
+        Cache::forget($this->informuotiExtractCacheKey());
+    }
+
     private function loadInformuotiSourceMaterials(FineProcessLog $log): void
     {
         $this->sourceMailHtml = '';
         $this->sourceExtractText = '';
         $this->sourceFiles = [];
 
+        $sourceHtml = '';
+        $extractText = '';
+
         $messageId = trim((string) ($log->graph_message_id ?? ''));
         $inbox = app(MicrosoftGraphInbox::class);
 
         if ($messageId !== '' && ! preg_match('/^(physical|court|manual|manual-send)-/i', $messageId)) {
             try {
-                $this->sourceMailHtml = $this->prepareInboundMailHtml($inbox->getMessageBodyHtml($messageId));
+                $sourceHtml = $this->prepareInboundMailHtml($inbox->getMessageBodyHtml($messageId));
             } catch (Throwable) {
-                $this->sourceMailHtml = '';
+                $sourceHtml = '';
             }
-            if ($this->sourceMailHtml === '') {
+            if ($sourceHtml === '') {
                 try {
                     $text = $inbox->getMessageBodyText($messageId);
                     if ($text !== '') {
-                        $this->sourceMailHtml = $this->prepareInboundMailHtml(
+                        $sourceHtml = $this->prepareInboundMailHtml(
                             '<pre style="white-space:pre-wrap;margin:0;font:inherit;">'.e($text).'</pre>'
                         );
                     }
@@ -748,35 +864,39 @@ trait InteractsWithFineInformavimas
         }
 
         $dir = trim(str_replace('\\', '/', (string) ($log->local_attachment_dir ?? '')), '/');
-        if ($dir === '' || ! Storage::disk('local')->exists($dir)) {
-            return;
+        if ($dir !== '' && Storage::disk('local')->exists($dir)) {
+            foreach (Storage::disk('local')->files($dir) as $relative) {
+                $name = basename($relative);
+                $lower = strtolower($name);
+
+                if ($lower === 'combined.extract.txt') {
+                    $extractText = trim((string) Storage::disk('local')->get($relative));
+
+                    continue;
+                }
+                if (str_ends_with($lower, '.extract.txt')) {
+                    continue;
+                }
+
+                $this->sourceFiles[] = [
+                    'key' => 'local:'.$relative,
+                    'name' => $name,
+                    'path' => $relative,
+                    'bytes' => (int) Storage::disk('local')->size($relative),
+                    'kind' => match (true) {
+                        str_ends_with($lower, '.pdf') => 'pdf',
+                        (bool) preg_match('/\.(jpe?g|png|gif|webp)$/', $lower) => 'image',
+                        default => 'file',
+                    },
+                ];
+            }
         }
 
-        foreach (Storage::disk('local')->files($dir) as $relative) {
-            $name = basename($relative);
-            $lower = strtolower($name);
-
-            if ($lower === 'combined.extract.txt') {
-                $this->sourceExtractText = trim((string) Storage::disk('local')->get($relative));
-
-                continue;
-            }
-            if (str_ends_with($lower, '.extract.txt')) {
-                continue;
-            }
-
-            $this->sourceFiles[] = [
-                'key' => 'local:'.$relative,
-                'name' => $name,
-                'path' => $relative,
-                'bytes' => (int) Storage::disk('local')->size($relative),
-                'kind' => match (true) {
-                    str_ends_with($lower, '.pdf') => 'pdf',
-                    (bool) preg_match('/\.(jpe?g|png|gif|webp)$/', $lower) => 'image',
-                    default => 'file',
-                },
-            ];
-        }
+        // Persist heavy blobs in cache — not in the Livewire snapshot.
+        Cache::put($this->informuotiSourceHtmlCacheKey(), $sourceHtml, now()->addHours(2));
+        Cache::put($this->informuotiExtractCacheKey(), $extractText, now()->addHours(2));
+        $this->sourceMailHtml = '';
+        $this->sourceExtractText = '';
     }
 
     private function prepareInboundMailHtml(string $html): string

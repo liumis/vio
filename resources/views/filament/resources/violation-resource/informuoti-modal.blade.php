@@ -23,11 +23,17 @@
     @endphp
     <div
         class="fixed inset-0 flex items-start justify-center overflow-y-auto"
-        style="z-index: 100; background: rgba(15, 23, 42, 0.5); padding: 24px;"
+        style="z-index: 100; padding: 24px;"
         wire:key="informuoti-overlay-{{ $informuotiLogId ?? 'x' }}"
-        wire:click.self="closeInformuoti"
         x-data="{ tab: @js($defaultTab) }"
     >
+        {{-- Dedicated backdrop: avoids wire:click.self closing the modal after Livewire re-renders on To/Subject blur. --}}
+        <div
+            class="absolute inset-0"
+            style="background: rgba(15, 23, 42, 0.5);"
+            wire:click="closeInformuoti"
+            aria-hidden="true"
+        ></div>
         <style>
             .vio-im-tabs {
                 display: flex;
@@ -96,11 +102,12 @@
             [x-cloak] { display: none !important; }
         </style>
         <div
-            class="w-full rounded-xl bg-white shadow-xl"
-            style="max-width: 56rem; margin: 16px 0; box-shadow: 0 20px 40px rgba(15,23,42,.18); border: 1px solid rgba(15,23,42,.08);"
+            class="relative w-full rounded-xl bg-white shadow-xl"
+            style="z-index: 1; max-width: 56rem; margin: 16px 0; box-shadow: 0 20px 40px rgba(15,23,42,.18); border: 1px solid rgba(15,23,42,.08);"
             wire:click.stop
             wire:keydown.enter.stop
             x-on:click.stop
+            x-on:mousedown.stop
         >
             <div class="flex items-start justify-between gap-4" style="padding: 20px 24px 12px; border-bottom: 1px solid #eef2f7;">
                 <div style="padding-right: 12px; min-width: 0;">

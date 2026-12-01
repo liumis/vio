@@ -1138,16 +1138,19 @@ final class WheelsysClient
 
     /**
      * Download all rental attachments as a ZIP (same as UI "Download all").
+     *
+     * @param  list<array<string, mixed>>|null  $onlyFiles  Optional subset (prefer PDFs to avoid Cloudflare 504 on huge Dropzones).
      */
-    public function downloadRentalAttachmentsZip(int|string $rentalEntityId): string
+    public function downloadRentalAttachmentsZip(int|string $rentalEntityId, ?array $onlyFiles = null): string
     {
         try {
             $meta = $this->rentalAttachmentsMeta($rentalEntityId);
-            if ($meta['files'] === []) {
+            $files = is_array($onlyFiles) ? $onlyFiles : $meta['files'];
+            if ($files === []) {
                 throw new RuntimeException('Rental '.$rentalEntityId.' has no attached documents.');
             }
 
-            $filesPayload = array_map(static fn (array $f): array => $f['raw'], $meta['files']);
+            $filesPayload = array_map(static fn (array $f): array => $f['raw'], $files);
             $filename = 'allfiles_rental_'.$meta['pk'].'.zip';
             $body = http_build_query([
                 'fileRequest' => 'zipall',
@@ -1157,11 +1160,14 @@ final class WheelsysClient
                 'domain' => $meta['domain'],
             ]);
 
-            $zip = $this->request($this->baseUrl().'/attachments', $body, [
-                'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
-                'Origin: '.$this->baseUrl(),
-                'Referer: '.$this->baseUrl().'/ui/manage/master/rental.aspx?entityId='.rawurlencode((string) $meta['pk']),
-            ]);
+            $zip = $this->attachmentsRequest($body, (string) $meta['pk']);
+
+            if ($this->looksLikeGatewayTimeout($zip)) {
+                throw new RuntimeException(
+                    'Wheelsys gateway timeout (504) while zipping rental '.$rentalEntityId
+                    .' attachments. Retry, or open the rental in Wheelsys and download the contract manually.'
+                );
+            }
 
             if (strlen($zip) < 4 || substr($zip, 0, 2) !== 'PK') {
                 throw new RuntimeException('Wheelsys /attachments did not return a ZIP for rental '.$rentalEntityId.'.');
@@ -1169,7 +1175,7 @@ final class WheelsysClient
 
             $this->logIo('read rental_attachments', [
                 'rental_id' => $rentalEntityId,
-                'files' => count($meta['files']),
+                'files' => count($files),
                 'bytes' => strlen($zip),
             ]);
 
@@ -1185,13 +1191,144 @@ final class WheelsysClient
     }
 
     /**
-     * Extract PDF (and other) files from the rental attachments ZIP.
+     * Download rental Dropzone files for RNT archive/send.
+     * Prefers per-file PDF downloads (avoids Cloudflare 504 on large zipall).
      *
      * @return list<array{name: string, contents: string, bytes: int}>
      */
     public function downloadRentalAttachmentFiles(int|string $rentalEntityId): array
     {
-        $zipBinary = $this->downloadRentalAttachmentsZip($rentalEntityId);
+        HttpTimeouts::extendPhpRuntime();
+
+        $meta = $this->rentalAttachmentsMeta($rentalEntityId);
+        if ($meta['files'] === []) {
+            throw new RuntimeException('Rental '.$rentalEntityId.' has no attached documents.');
+        }
+
+        $pdfFiles = array_values(array_filter(
+            $meta['files'],
+            static function (array $file): bool {
+                $name = strtolower((string) ($file['original_file_name'] ?: $file['file_name']));
+
+                return str_ends_with($name, '.pdf');
+            }
+        ));
+        $targets = $pdfFiles !== [] ? $pdfFiles : $meta['files'];
+
+        $out = [];
+        $errors = [];
+        foreach ($targets as $file) {
+            try {
+                $binary = $this->downloadRentalAttachmentFile($meta, $file);
+                $name = basename(str_replace('\\', '/', (string) ($file['original_file_name'] ?: $file['file_name'])));
+                if ($name === '') {
+                    $name = 'rnt.pdf';
+                }
+                $out[] = [
+                    'name' => $name,
+                    'contents' => $binary,
+                    'bytes' => strlen($binary),
+                ];
+            } catch (Throwable $e) {
+                $errors[] = ($file['file_name'] ?? 'file').': '.$e->getMessage();
+            }
+        }
+
+        if ($out !== []) {
+            $this->logIo('read rental_attachments', [
+                'rental_id' => $rentalEntityId,
+                'mode' => 'per-file',
+                'files' => count($out),
+                'skipped_errors' => count($errors),
+            ]);
+
+            return $out;
+        }
+
+        // Fallback: zip only the PDF subset (then full set) ? one retry on gateway timeout.
+        foreach ([$targets, $meta['files']] as $batch) {
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                try {
+                    $extracted = $this->extractZipAttachmentFiles(
+                        $this->downloadRentalAttachmentsZip($rentalEntityId, $batch)
+                    );
+                    if ($extracted !== []) {
+                        return $extracted;
+                    }
+                } catch (Throwable $e) {
+                    if ($attempt === 2 || ! $this->isTimeoutMessage($e->getMessage())) {
+                        $errors[] = $e->getMessage();
+                        break;
+                    }
+                    usleep(750_000);
+                }
+            }
+        }
+
+        throw new RuntimeException(
+            'Could not download rental attachments from Wheelsys'
+            .($errors !== [] ? ': '.implode(' · ', array_slice($errors, 0, 3)) : '.')
+            .' If this is a 504/gateway timeout, retry in a minute or download the contract PDF from Wheelsys manually.'
+        );
+    }
+
+    /**
+     * @param  array{pk:string,domain:string,files:list<array<string,mixed>>}  $meta
+     * @param  array{raw:array<string,mixed>,file_name:string,original_file_name:string}  $file
+     */
+    private function downloadRentalAttachmentFile(array $meta, array $file): string
+    {
+        $name = trim((string) ($file['original_file_name'] ?: $file['file_name']));
+        if ($name === '') {
+            $name = 'document.pdf';
+        }
+
+        $attempts = ['get', 'download'];
+        $lastError = null;
+        foreach ($attempts as $fileRequest) {
+            try {
+                $body = http_build_query([
+                    'fileRequest' => $fileRequest,
+                    'files' => json_encode([$file['raw']], JSON_UNESCAPED_UNICODE),
+                    'filename' => $name,
+                    'pk' => $meta['pk'],
+                    'domain' => $meta['domain'],
+                ]);
+                $binary = $this->attachmentsRequest($body, (string) $meta['pk']);
+                if ($this->looksLikeGatewayTimeout($binary)) {
+                    throw new RuntimeException('Wheelsys gateway timeout (504) downloading '.$name);
+                }
+                if (str_starts_with($binary, '%PDF') || (strlen($binary) > 4 && substr($binary, 0, 2) !== 'PK' && ! str_starts_with(ltrim($binary), '<'))) {
+                    return $binary;
+                }
+                if (substr($binary, 0, 2) === 'PK') {
+                    $extracted = $this->extractZipAttachmentFiles($binary);
+                    if (count($extracted) === 1) {
+                        return $extracted[0]['contents'];
+                    }
+                    foreach ($extracted as $row) {
+                        if (strcasecmp($row['name'], $name) === 0) {
+                            return $row['contents'];
+                        }
+                    }
+                    if ($extracted !== []) {
+                        return $extracted[0]['contents'];
+                    }
+                }
+                $lastError = 'Unexpected response for '.$name;
+            } catch (Throwable $e) {
+                $lastError = $e->getMessage();
+            }
+        }
+
+        throw new RuntimeException($lastError ?: 'Download failed for '.$name);
+    }
+
+    /**
+     * @return list<array{name: string, contents: string, bytes: int}>
+     */
+    private function extractZipAttachmentFiles(string $zipBinary): array
+    {
         $tmp = tempnam(sys_get_temp_dir(), 'wheels_rnt_');
         if ($tmp === false) {
             throw new RuntimeException('Could not create temp file for Wheelsys ZIP.');
@@ -1230,6 +1367,35 @@ final class WheelsysClient
         @unlink($zipPath);
 
         return $out;
+    }
+
+    private function attachmentsRequest(string $body, string $rentalPk): string
+    {
+        return $this->request($this->baseUrl().'/attachments', $body, [
+            'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
+            'Origin: '.$this->baseUrl(),
+            'Referer: '.$this->baseUrl().'/ui/manage/master/rental.aspx?entityId='.rawurlencode($rentalPk),
+        ]);
+    }
+
+    private function looksLikeGatewayTimeout(string $body): bool
+    {
+        $snip = strtolower(substr($body, 0, 2500));
+
+        return str_contains($snip, 'gateway time-out')
+            || str_contains($snip, 'gateway timeout')
+            || str_contains($snip, 'error code 504')
+            || str_contains($snip, 'cf-error-details');
+    }
+
+    private function isTimeoutMessage(string $message): bool
+    {
+        $m = strtolower($message);
+
+        return str_contains($m, '504')
+            || str_contains($m, 'timeout')
+            || str_contains($m, 'timed out')
+            || str_contains($m, 'gateway');
     }
 
     /**
@@ -1416,7 +1582,22 @@ final class WheelsysClient
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
-        if ($response === false || $status >= 400) {
+        if ($response === false) {
+            throw new RuntimeException(
+                'Wheelsys request failed'
+                .($error !== '' ? ": {$error}" : '.')
+            );
+        }
+
+        if ($status === 504 || $status === 502 || $status === 524
+            || (is_string($response) && $this->looksLikeGatewayTimeout($response))) {
+            throw new RuntimeException(
+                'Wheelsys gateway timeout (HTTP '.($status >= 400 ? $status : 504).'). '
+                .'Dropzone download took too long ? retry, or download the contract PDF from Wheelsys manually.'
+            );
+        }
+
+        if ($status >= 400) {
             throw new RuntimeException(
                 'Wheelsys request failed'
                 .($error !== '' ? ": {$error}" : " (HTTP {$status}).")

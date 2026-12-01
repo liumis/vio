@@ -30,6 +30,8 @@ final class WheelsysRentalDocumentArchiver
      */
     public function archiveForLog(FineProcessLog $log, bool $force = false): array
     {
+        HttpTimeouts::extendPhpRuntime();
+
         $rentalId = $log->rental_id;
         if (! filled($rentalId)) {
             throw new RuntimeException('Fine has no Wheelsys rental_id — cannot fetch RNT attachments.');
@@ -86,8 +88,22 @@ final class WheelsysRentalDocumentArchiver
         $skipped = [];
         $urls = [];
 
+        $reference = strtolower(trim((string) ($log->reference ?? '')));
+
         foreach ($files as $file) {
-            $name = $this->sharePointFileName((string) ($file['name'] ?? 'rnt.pdf'), $log->agr_no);
+            $originalName = basename(str_replace('\\', '/', (string) ($file['name'] ?? 'rnt.pdf')));
+            $lower = strtolower($originalName);
+            // Contracts only — skip photos and fine-notice copies that pollute RNT fetch.
+            if (! str_ends_with($lower, '.pdf')) {
+                $skipped[] = $originalName.' (not PDF)';
+                continue;
+            }
+            if ($reference !== '' && str_contains($lower, $reference)) {
+                $skipped[] = $originalName.' (looks like fine notice)';
+                continue;
+            }
+
+            $name = $this->sharePointFileName($originalName, $log->agr_no);
             try {
                 $result = $this->sharePoint->upload($name, (string) ($file['contents'] ?? ''), $folder);
                 $url = trim((string) ($result['webUrl'] ?? ''));
