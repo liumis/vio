@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Support\ActivityLogger;
 use App\Support\HttpTimeouts;
+use App\Support\WheelsysClient;
 use Filament\Notifications\Auth\ResetPassword as FilamentResetPassword;
 use Filament\Tables\Table;
 use Illuminate\Auth\Events\Failed;
@@ -23,6 +24,8 @@ class AppServiceProvider extends ServiceProvider
     {
         // Filament password-reset uses this class via app(); bind our Graph-capable version.
         $this->app->bind(FilamentResetPassword::class, CustomResetPasswordNotification::class);
+        // One Wheelsys cookie/login per HTTP request (search + enrich + RNT).
+        $this->app->singleton(WheelsysClient::class);
     }
 
     public function boot(): void

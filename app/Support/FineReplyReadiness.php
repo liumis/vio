@@ -252,6 +252,34 @@ final class FineReplyReadiness
     }
 
     /**
+     * Prefer stored workflow; hit Wheelsys only when driver/company data is still thin.
+     *
+     * @return array<string, mixed>
+     */
+    public static function wheelsysForSend(FineProcessLog $log): array
+    {
+        $wheelsys = self::wheelsysFromLog($log);
+        $wheelsys['vehicle'] = $wheelsys['vehicle'] ?? $log->vehicle;
+        $wheelsys['driver'] = $wheelsys['driver'] ?? $log->driver_name;
+        $wheelsys['ticket_number'] = $wheelsys['ticket_number'] ?? $log->reference;
+        $wheelsys['ticket_date'] = $wheelsys['ticket_date']
+            ?? ($log->ticket_date?->format('Y-m-d'));
+        $wheelsys['agr_no'] = $wheelsys['agr_no'] ?? $log->agr_no;
+
+        $hasParty = filled($wheelsys['driver'] ?? null)
+            || filled($wheelsys['corporate'] ?? null)
+            || filled($wheelsys['company_name'] ?? null);
+        $needsContract = $log->authority?->requiresContract() === true;
+        $hasContract = filled($wheelsys['agr_no'] ?? null) || filled($log->agr_no) || filled($log->rental_id);
+
+        if ($hasParty && (! $needsContract || $hasContract)) {
+            return $wheelsys;
+        }
+
+        return self::enrichAndStore($log);
+    }
+
+    /**
      * Pull driver details from Wheelsys when possible and persist on the log workflow.
      *
      * @return array<string, mixed>

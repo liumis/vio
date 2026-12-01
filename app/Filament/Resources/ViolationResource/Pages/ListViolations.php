@@ -450,7 +450,7 @@ class ListViolations extends ListRecords
             }
 
             try {
-                $wheelsys = FineReplyReadiness::enrichAndStore($record);
+                $wheelsys = FineReplyReadiness::wheelsysForSend($record);
                 $info = FineReplyReadiness::forLog($record->fresh(), $wheelsys);
                 if ($info['sent'] || ! $info['ready'] || $info['channel'] === 'epaslaugos') {
                     $skipped++;
@@ -509,24 +509,23 @@ class ListViolations extends ListRecords
             return;
         }
 
-        try {
-            $result = app(WheelsysRentalDocumentArchiver::class)->archiveForLog($log, force: true);
-            $fresh = $log->fresh();
-            $pdfCount = $fresh ? count($fresh->rntContractPdfSharePointUrls()) : 0;
-            Notification::make()
-                ->success()
-                ->title('RNT docs saved')
-                ->body($result['count'].' file(s) → '.$result['folder']
-                    .($pdfCount > 0 ? ' · '.$pdfCount.' contract PDF link(s) on the row' : ''))
-                ->send();
-        } catch (Throwable $e) {
-            Notification::make()
-                ->danger()
-                ->title('RNT fetch failed')
-                ->body($e->getMessage())
-                ->persistent()
-                ->send();
-        }
+        $logId = (int) $log->id;
+        Notification::make()
+            ->info()
+            ->title('RNT fetch started')
+            ->body('Running in the background — refresh in a few seconds.')
+            ->send();
+
+        dispatch(function () use ($logId): void {
+            $fresh = FineProcessLog::query()->find($logId);
+            if (! $fresh) {
+                return;
+            }
+            try {
+                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
+            } catch (Throwable) {
+            }
+        })->afterResponse();
     }
 
     protected function getHeaderActions(): array

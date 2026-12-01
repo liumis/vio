@@ -13,13 +13,19 @@ final class WheelsysClient
 {
     private string $cookieFile;
 
+    private bool $loggedIn = false;
+
     public function __construct()
     {
-        $this->cookieFile = tempnam(sys_get_temp_dir(), 'wheelsys_');
+        $this->cookieFile = tempnam(sys_get_temp_dir(), 'wheelsys_') ?: (sys_get_temp_dir().DIRECTORY_SEPARATOR.'wheelsys_'.uniqid('', true));
+        $this->restoreCachedSession();
     }
 
     public function __destruct()
     {
+        if ($this->loggedIn) {
+            $this->persistCachedSession();
+        }
         if (is_string($this->cookieFile) && is_file($this->cookieFile)) {
             @unlink($this->cookieFile);
         }
@@ -973,6 +979,16 @@ final class WheelsysClient
 
     private function login(): void
     {
+        if ($this->loggedIn) {
+            return;
+        }
+
+        if ($this->restoreCachedSession()) {
+            $this->loggedIn = true;
+
+            return;
+        }
+
         $creds = EmailSetting::wheelsysConfig();
         $username = $creds['username'];
         $password = $creds['password'];
@@ -1007,6 +1023,47 @@ final class WheelsysClient
             'hdConnectPos' => '',
             'ctl00$coreBody$btnActualSignin' => 'Sign-in',
         ]);
+
+        $this->loggedIn = true;
+        $this->persistCachedSession();
+    }
+
+    private function wheelsysSessionCacheKey(): string
+    {
+        $creds = EmailSetting::wheelsysConfig();
+        $username = (string) ($creds['username'] ?? '');
+
+        return 'vio:wheelsys:cookie:'.hash('sha256', $this->baseUrl().'|'.$username);
+    }
+
+    private function restoreCachedSession(): bool
+    {
+        $cached = \Illuminate\Support\Facades\Cache::get($this->wheelsysSessionCacheKey());
+        if (! is_string($cached) || trim($cached) === '') {
+            return false;
+        }
+
+        if (@file_put_contents($this->cookieFile, $cached) === false) {
+            return false;
+        }
+
+        $this->loggedIn = true;
+
+        return true;
+    }
+
+    private function persistCachedSession(): void
+    {
+        if (! is_file($this->cookieFile)) {
+            return;
+        }
+
+        $contents = @file_get_contents($this->cookieFile);
+        if (! is_string($contents) || trim($contents) === '') {
+            return;
+        }
+
+        \Illuminate\Support\Facades\Cache::put($this->wheelsysSessionCacheKey(), $contents, now()->addMinutes(25));
     }
 
     /**

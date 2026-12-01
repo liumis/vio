@@ -256,7 +256,7 @@
                                                                     <input
                                                                         type="checkbox"
                                                                         value="{{ $log->id }}"
-                                                                        wire:model.live="selectedReplyIds"
+                                                                        wire:model.change="selectedReplyIds"
                                                                         class="rounded border-slate-300"
                                                                         @disabled(! $bulkSendable)
                                                                         title="{{ $bulkSendable ? 'Select for bulk send' : 'Only Ready + Not sent can be bulk-sent' }}"

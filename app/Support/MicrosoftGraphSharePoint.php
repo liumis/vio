@@ -11,34 +11,7 @@ final class MicrosoftGraphSharePoint
 {
     public function accessToken(): string
     {
-        $config = EmailSetting::graphConfig();
-        $tenantId = $config['tenant_id'];
-        $clientId = $config['client_id'];
-        $clientSecret = $config['client_secret'];
-
-        if ($tenantId === '' || $clientId === '' || $clientSecret === '') {
-            throw new RuntimeException('Microsoft 365 OAuth is not configured in System settings.');
-        }
-
-        $tokenResponse = Http::asForm()
-            ->timeout(HttpTimeouts::short())
-            ->post("https://login.microsoftonline.com/{$tenantId}/oauth2/v2.0/token", [
-                'client_id' => $clientId,
-                'client_secret' => $clientSecret,
-                'scope' => 'https://graph.microsoft.com/.default',
-                'grant_type' => 'client_credentials',
-            ]);
-
-        if (! $tokenResponse->successful()) {
-            throw new RuntimeException('Failed to get Microsoft Graph token: '.$tokenResponse->body());
-        }
-
-        $accessToken = (string) ($tokenResponse->json('access_token') ?? '');
-        if ($accessToken === '') {
-            throw new RuntimeException('Microsoft Graph token response did not include access_token.');
-        }
-
-        return $accessToken;
+        return MicrosoftGraphToken::accessToken();
     }
 
     public function resolveSiteId(?string $siteUrl = null): string

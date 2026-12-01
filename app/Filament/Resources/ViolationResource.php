@@ -344,21 +344,23 @@ class ViolationResource extends Resource
                     ->modalHeading('Fetch RNT documents')
                     ->modalDescription('Downloads Attached documents from Wheelsys rental and saves them into the fine SharePoint folder (…/{Reference}__{RNT}/).')
                     ->action(function (FineProcessLog $record): void {
-                        try {
-                            $result = app(WheelsysRentalDocumentArchiver::class)->archiveForLog($record, force: true);
-                            Notification::make()
-                                ->success()
-                                ->title('RNT docs saved')
-                                ->body($result['count'].' file(s) → '.$result['folder'])
-                                ->send();
-                        } catch (Throwable $e) {
-                            Notification::make()
-                                ->danger()
-                                ->title('RNT fetch failed')
-                                ->body($e->getMessage())
-                                ->persistent()
-                                ->send();
-                        }
+                        $logId = (int) $record->id;
+                        Notification::make()
+                            ->info()
+                            ->title('RNT fetch started')
+                            ->body('Running in the background — refresh the row in a few seconds.')
+                            ->send();
+
+                        dispatch(function () use ($logId): void {
+                            $fresh = FineProcessLog::query()->find($logId);
+                            if (! $fresh) {
+                                return;
+                            }
+                            try {
+                                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
+                            } catch (Throwable) {
+                            }
+                        })->afterResponse();
                     }),
                 Tables\Actions\Action::make('chargeFailed')
                     ->label('Nepavyko nuskaičiuoti')
@@ -538,7 +540,7 @@ class ViolationResource extends Resource
                                     continue;
                                 }
 
-                                $wheelsys = FineReplyReadiness::enrichAndStore($record);
+                                $wheelsys = FineReplyReadiness::wheelsysForSend($record);
                                 $info = FineReplyReadiness::forLog($record->fresh(), $wheelsys);
 
                                 if ($info['sent'] || ! $info['ready'] || $info['channel'] === 'epaslaugos') {

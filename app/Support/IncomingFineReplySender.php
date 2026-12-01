@@ -333,43 +333,14 @@ final class IncomingFineReplySender
      */
     public function previewAttachments(array $draft, FineProcessLog $log): array
     {
+        // Soft preview only — no Wheelsys/SharePoint binary downloads (those run on Fetch / Send).
         $noticeUrl = $log->documentSharePointUrl();
-        $notice = [];
-        foreach ($this->originalNoticeAttachments($log) as $file) {
-            $notice[] = [
-                'key' => $this->attachmentSelectionKey('notice', $file['name']),
-                'name' => $file['name'],
-                'bytes' => (int) Storage::disk('local')->size($file['path']),
-                'url' => $noticeUrl,
-            ];
-        }
-        if ($notice === [] && filled($noticeUrl)) {
-            $name = basename(urldecode((string) (parse_url($noticeUrl, PHP_URL_PATH) ?: 'notice.pdf')));
-            $notice[] = [
-                'key' => $this->attachmentSelectionKey('notice', $name),
-                'name' => $name,
-                'bytes' => 0,
-                'url' => $noticeUrl,
-            ];
-        }
+        $notice = $this->previewNoticeRows($log, $noticeUrl);
 
-        $contracts = [];
         $requires = $this->draftRequiresContract($draft, $log);
-        if ($requires && filled($log->rental_id)) {
-            // Must-attach authorities: resolve real mail attachments (downloads from Wheelsys).
-            foreach ($this->rentalContractAttachments($log) as $file) {
-                $contracts[] = [
-                    'key' => $this->attachmentSelectionKey('contract', $file['name']),
-                    'name' => $file['name'],
-                    'bytes' => (int) Storage::disk('local')->size($file['path']),
-                    'url' => null,
-                ];
-            }
-            // Prefer SharePoint URLs when already archived (open/download in browser).
-            $contracts = $this->mergeSharePointContractUrls($log, $contracts);
-        } elseif (filled($log->rental_id)) {
-            $contracts = $this->mergeSharePointContractUrls($log, []);
-        }
+        $contracts = filled($log->rental_id) || $requires
+            ? $this->mergeSharePointContractUrls($log, [])
+            : [];
 
         foreach ($contracts as &$row) {
             if (! isset($row['key']) || $row['key'] === '') {
@@ -383,6 +354,48 @@ final class IncomingFineReplySender
             'contracts' => $contracts,
             'requires_contract' => $requires,
         ];
+    }
+
+    /**
+     * Local notice PDFs + SharePoint URL metadata (no Graph download).
+     *
+     * @return list<array{key:string,name:string,bytes:int,url:?string}>
+     */
+    private function previewNoticeRows(FineProcessLog $log, ?string $noticeUrl): array
+    {
+        $notice = [];
+        $disk = Storage::disk('local');
+        $dir = trim(str_replace('\\', '/', (string) ($log->local_attachment_dir ?? '')), '/');
+        if ($dir !== '' && $disk->exists($dir)) {
+            foreach ($disk->files($dir) as $relative) {
+                $base = strtolower(basename($relative));
+                if (! str_ends_with($base, '.pdf')) {
+                    continue;
+                }
+                if (str_contains($base, 'combined') || str_starts_with($base, 'rnt-')) {
+                    continue;
+                }
+                $name = basename($relative);
+                $notice[] = [
+                    'key' => $this->attachmentSelectionKey('notice', $name),
+                    'name' => $name,
+                    'bytes' => (int) $disk->size($relative),
+                    'url' => $noticeUrl,
+                ];
+            }
+        }
+
+        if ($notice === [] && filled($noticeUrl)) {
+            $name = basename(urldecode((string) (parse_url($noticeUrl, PHP_URL_PATH) ?: 'notice.pdf')));
+            $notice[] = [
+                'key' => $this->attachmentSelectionKey('notice', $name),
+                'name' => $name,
+                'bytes' => 0,
+                'url' => $noticeUrl,
+            ];
+        }
+
+        return $notice;
     }
 
     /**

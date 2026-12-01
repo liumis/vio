@@ -116,8 +116,17 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        $wheelsys = FineReplyReadiness::enrichAndStore($log);
-        $log = $log->fresh();
+        // Fast open: use stored workflow only (no sync Wheelsys/Graph/RNT). Heavy work → hydrateInformuotiExtras.
+        $wheelsys = FineReplyReadiness::wheelsysFromLog($log);
+        $wheelsys['vehicle'] = $wheelsys['vehicle'] ?? $log->vehicle;
+        $wheelsys['driver'] = $wheelsys['driver'] ?? $log->driver_name;
+        $wheelsys['ticket_number'] = $wheelsys['ticket_number'] ?? $log->reference;
+        $wheelsys['ticket_date'] = $wheelsys['ticket_date'] ?? ($log->ticket_date?->format('Y-m-d'));
+        $wheelsys['agr_no'] = $wheelsys['agr_no'] ?? $log->agr_no;
+        if (filled($log->rental_id) && ! filled($wheelsys['rental_id'] ?? null) && ! filled($wheelsys['id'] ?? null)) {
+            $wheelsys['rental_id'] = $log->rental_id;
+            $wheelsys['id'] = $log->rental_id;
+        }
 
         try {
             $draft = app(IncomingFineReplyBuilder::class)->buildForProcessLog($log, $wheelsys);
@@ -127,7 +136,7 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        $readiness = FineReplyReadiness::forLog($log, is_array($wheelsys) ? $wheelsys : null);
+        $readiness = FineReplyReadiness::forLog($log, $wheelsys);
         $draftMissing = is_array($draft['missing_fields'] ?? null) ? $draft['missing_fields'] : [];
         $missing = array_values(array_unique(array_merge($readiness['missing'], $draftMissing)));
         $this->informuotiReadiness = array_merge($readiness, [
@@ -161,9 +170,28 @@ trait InteractsWithFineInformavimas
             $log->ticket_time ?: ($draft['ticket_time_hint'] ?? null),
         );
         $this->showTemplateEditor = false;
-        $this->loadInformuotiSourceMaterials($log);
+        $this->sourceMailHtml = '';
+        $this->sourceExtractText = '';
+        $this->sourceFiles = [];
         $this->refreshSendAttachmentPreview();
         $this->showInformuoti = true;
+    }
+
+    /**
+     * Second paint: Graph inbound HTML + local file list (after modal is already open).
+     */
+    public function hydrateInformuotiExtras(): void
+    {
+        if (! $this->informuotiLogId) {
+            return;
+        }
+
+        $log = FineProcessLog::query()->find($this->informuotiLogId);
+        if (! $log) {
+            return;
+        }
+
+        $this->loadInformuotiSourceMaterials($log);
     }
 
     public function closeInformuoti(): void
@@ -276,22 +304,24 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        try {
-            $result = app(WheelsysRentalDocumentArchiver::class)->archiveForLog($log, force: true);
-            Notification::make()
-                ->success()
-                ->title('RNT docs saved')
-                ->body($result['count'].' file(s) → '.$result['folder'])
-                ->send();
-            $this->refreshSendAttachmentPreview();
-        } catch (Throwable $e) {
-            Notification::make()
-                ->danger()
-                ->title('RNT fetch failed')
-                ->body($e->getMessage())
-                ->persistent()
-                ->send();
-        }
+        $logId = (int) $log->id;
+        Notification::make()
+            ->info()
+            ->title('RNT fetch started')
+            ->body('Downloading in the background — click Retest attach in a few seconds.')
+            ->send();
+
+        dispatch(function () use ($logId): void {
+            $fresh = FineProcessLog::query()->find($logId);
+            if (! $fresh) {
+                return;
+            }
+            try {
+                app(WheelsysRentalDocumentArchiver::class)->archiveForLog($fresh, force: true);
+            } catch (Throwable) {
+                // Operator retests attach; failure surfaces there / next Fetch.
+            }
+        })->afterResponse();
     }
 
     public function openTemplateEditor(): void
