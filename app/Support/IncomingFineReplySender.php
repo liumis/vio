@@ -276,8 +276,8 @@ final class IncomingFineReplySender
             if (! str_ends_with($lower, '.pdf')) {
                 continue;
             }
-            // Skip the fine notice copy that was uploaded into Wheelsys rental attachments.
-            if ($reference !== '' && str_contains($lower, strtolower($reference))) {
+            // Skip fine notice / email-print copies that land in Wheelsys rental attachments.
+            if (FineProcessLog::sharePointFileLooksLikeFineNotice($rawName, $reference !== '' ? $reference : $log->reference)) {
                 continue;
             }
 
