@@ -426,6 +426,10 @@ final class IncomingFineReplySender
             if (! str_ends_with(strtolower($name), '.pdf')) {
                 continue;
             }
+            if (FineProcessLog::sharePointFileLooksLikeFineNotice($name, $log->reference)
+                || FineProcessLog::sharePointFileLooksLikeFineNotice($url, $log->reference)) {
+                continue;
+            }
             $urlByName[strtolower($name)] = $url;
             $urlByName[strtolower(basename($name))] = $url;
         }
@@ -440,6 +444,9 @@ final class IncomingFineReplySender
 
         if ($contracts === []) {
             foreach ($urlByName as $name => $url) {
+                if (FineProcessLog::sharePointFileLooksLikeFineNotice($url, $log->reference)) {
+                    continue;
+                }
                 // urlByName has duplicates (full + basename) — keep unique URLs.
                 $contracts[] = [
                     'name' => basename(urldecode((string) (parse_url($url, PHP_URL_PATH) ?: $name))),

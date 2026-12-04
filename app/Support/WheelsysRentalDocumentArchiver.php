@@ -93,12 +93,12 @@ final class WheelsysRentalDocumentArchiver
         foreach ($files as $file) {
             $originalName = basename(str_replace('\\', '/', (string) ($file['name'] ?? 'rnt.pdf')));
             $lower = strtolower($originalName);
-            // Contracts only — skip photos and fine-notice copies that pollute RNT fetch.
+            // Contracts only — skip photos and fine-notice / email-print copies that pollute RNT fetch.
             if (! str_ends_with($lower, '.pdf')) {
                 $skipped[] = $originalName.' (not PDF)';
                 continue;
             }
-            if ($reference !== '' && str_contains($lower, $reference)) {
+            if (FineProcessLog::sharePointFileLooksLikeFineNotice($originalName, $log->reference ?: $reference)) {
                 $skipped[] = $originalName.' (looks like fine notice)';
                 continue;
             }

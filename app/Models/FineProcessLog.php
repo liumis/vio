@@ -207,6 +207,10 @@ class FineProcessLog extends Model
             if (! str_ends_with($path, '.pdf')) {
                 continue;
             }
+            // Never treat email-print / notice copies as rental contracts.
+            if (self::sharePointFileLooksLikeFineNotice($url, $this->reference)) {
+                continue;
+            }
             if (str_contains($path, 'signed-')) {
                 $signed[] = $url;
             } else {
@@ -215,6 +219,28 @@ class FineProcessLog extends Model
         }
 
         return array_values(array_unique(array_merge($signed, $otherPdf)));
+    }
+
+    /**
+     * True when a SharePoint / Dropzone filename is a fine notice (or email print), not an RNT contract.
+     */
+    public static function sharePointFileLooksLikeFineNotice(string $nameOrUrl, ?string $reference = null): bool
+    {
+        $base = strtolower(basename(urldecode((string) (parse_url($nameOrUrl, PHP_URL_PATH) ?: $nameOrUrl))));
+        $base = preg_replace('/^rnt-/', '', $base) ?: $base;
+
+        foreach (['email-print', 'mail-print', 'mailprint', 'pranesim', 'pažeidim', 'pazeidim'] as $needle) {
+            if (str_contains($base, $needle)) {
+                return true;
+            }
+        }
+
+        $ref = strtolower(trim((string) $reference));
+        if ($ref !== '' && strlen($ref) >= 5 && str_contains($base, $ref)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -240,6 +266,10 @@ class FineProcessLog extends Model
     private function isRntSharePointUrl(string $url): bool
     {
         $path = strtolower(basename(urldecode((string) (parse_url($url, PHP_URL_PATH) ?: ''))));
+
+        if (self::sharePointFileLooksLikeFineNotice($url, $this->reference)) {
+            return false;
+        }
 
         return str_starts_with($path, 'rnt-')
             || str_contains($path, 'signed-d20');
