@@ -265,9 +265,11 @@ final class IncomingFineReplySender
         $dir = 'private/rnt-send/'.$log->id.'-'.uniqid('', true);
         $disk->makeDirectory($dir);
 
-        $out = [];
         $agrNo = trim((string) ($log->agr_no ?? ''));
         $reference = trim((string) ($log->reference ?? ''));
+        $refForNotice = $reference !== '' ? $reference : (string) ($log->reference ?? '');
+
+        $candidates = [];
         foreach ($files as $file) {
             $rawName = basename(str_replace('\\', '/', (string) ($file['name'] ?? 'rnt.pdf')));
             $rawName = preg_replace('/[\/\\\\:*?"<>|]+/', '-', $rawName) ?: 'rnt.pdf';
@@ -277,10 +279,35 @@ final class IncomingFineReplySender
                 continue;
             }
             // Skip fine notice / email-print copies that land in Wheelsys rental attachments.
-            if (FineProcessLog::sharePointFileLooksLikeFineNotice($rawName, $reference !== '' ? $reference : $log->reference)) {
+            if (FineProcessLog::sharePointFileLooksLikeFineNotice($rawName, $refForNotice)) {
                 continue;
             }
 
+            $candidates[] = [
+                'rawName' => $rawName,
+                'contents' => (string) ($file['contents'] ?? ''),
+                'signed' => FineProcessLog::sharePointFileLooksLikeSignedContract($rawName),
+            ];
+        }
+
+        // Prefer signed-* contracts when present; otherwise attach whatever valid PDFs we have.
+        $hasSigned = false;
+        foreach ($candidates as $candidate) {
+            if (! empty($candidate['signed'])) {
+                $hasSigned = true;
+                break;
+            }
+        }
+        if ($hasSigned) {
+            $candidates = array_values(array_filter(
+                $candidates,
+                static fn (array $row): bool => ! empty($row['signed'])
+            ));
+        }
+
+        $out = [];
+        foreach ($candidates as $candidate) {
+            $rawName = (string) $candidate['rawName'];
             if ($agrNo !== '' && ! str_contains($rawName, $agrNo)) {
                 $ext = pathinfo($rawName, PATHINFO_EXTENSION);
                 $stem = pathinfo($rawName, PATHINFO_FILENAME);
@@ -291,7 +318,7 @@ final class IncomingFineReplySender
             }
 
             $relative = $dir.'/'.$rawName;
-            $disk->put($relative, (string) ($file['contents'] ?? ''));
+            $disk->put($relative, (string) ($candidate['contents'] ?? ''));
             if (! $disk->exists($relative) || $disk->size($relative) < 1) {
                 continue;
             }

@@ -192,7 +192,8 @@ class FineProcessLog extends Model
     }
 
     /**
-     * All RNT contract PDFs (signed first). Images from the rental Dropzone are excluded.
+     * RNT contract PDFs for attach/send: prefer signed-* when present, else whatever valid PDFs we have.
+     * Images / email-print / notice copies are excluded.
      *
      * @return list<string>
      */
@@ -218,7 +219,23 @@ class FineProcessLog extends Model
             }
         }
 
-        return array_values(array_unique(array_merge($signed, $otherPdf)));
+        // Prefer signed contracts when available; otherwise use whatever we have.
+        if ($signed !== []) {
+            return array_values(array_unique($signed));
+        }
+
+        return array_values(array_unique($otherPdf));
+    }
+
+    /**
+     * Whether a filename looks like a signed rental contract PDF.
+     */
+    public static function sharePointFileLooksLikeSignedContract(string $nameOrUrl): bool
+    {
+        $base = strtolower(basename(urldecode((string) (parse_url($nameOrUrl, PHP_URL_PATH) ?: $nameOrUrl))));
+        $base = preg_replace('/^rnt-/', '', $base) ?: $base;
+
+        return str_contains($base, 'signed-');
     }
 
     /**
