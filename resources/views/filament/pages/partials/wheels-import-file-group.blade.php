@@ -121,6 +121,7 @@
                         <thead>
                             <tr>
                                 <th style="width: 2.5rem;"></th>
+                                <th title="When Find driver saved rental / driver">Found</th>
                                 <th>Received</th>
                                 <th>Vehicle</th>
                                 <th>Driver</th>
@@ -135,6 +136,7 @@
                                 @php
                                     $selectable = $this->rowIsSelectable($log);
                                     $status = $this->rowStatusLabel($log);
+                                    $foundAt = optional($log->processed_at)->timezone(config('app.timezone'));
                                 @endphp
                                 <tr
                                     wire:key="import-{{ $log->id }}"
@@ -148,6 +150,15 @@
                                             class="rounded border-slate-300"
                                             @disabled(! $selectable && $log->wheels_import_status === \App\Models\FineProcessLog::WHEELS_IMPORT_IMPORTED)
                                         />
+                                    </td>
+                                    <td style="min-width: 8.5rem;" title="Find driver / lookup time">
+                                        @if ($foundAt)
+                                            <div style="font-size: 12px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums;">
+                                                {{ $foundAt->format('Y-m-d H:i') }}
+                                            </div>
+                                        @else
+                                            <span style="color:#cbd5e1;">—</span>
+                                        @endif
                                     </td>
                                     <td style="min-width: 8rem;">
                                         <div style="font-size: 11px; color: #64748b; font-variant-numeric: tabular-nums;">

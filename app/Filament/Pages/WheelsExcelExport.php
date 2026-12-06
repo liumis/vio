@@ -313,6 +313,8 @@ class WheelsExcelExport extends Page
 
         return $query
             ->with('authority')
+            // Newest Find-driver results first — operators often re-check what they just looked up.
+            ->orderByDesc('processed_at')
             ->orderByDesc('id')
             ->limit(400)
             ->get()
@@ -459,6 +461,16 @@ class WheelsExcelExport extends Page
                 $files[$batch]['sharepoint_url'] = $log->wheels_export_sharepoint_url;
             }
         }
+
+        usort($newLogs, static function (FineProcessLog $a, FineProcessLog $b): int {
+            $aAt = $a->processed_at?->getTimestamp() ?? 0;
+            $bAt = $b->processed_at?->getTimestamp() ?? 0;
+            if ($aAt !== $bAt) {
+                return $bAt <=> $aAt;
+            }
+
+            return $b->id <=> $a->id;
+        });
 
         uasort($files, static function (array $a, array $b): int {
             return strcmp((string) ($b['exported_at'] ?? ''), (string) ($a['exported_at'] ?? ''));
