@@ -648,6 +648,11 @@ class IncomingFines extends Page implements HasForms
             return;
         }
 
+        // Async queue: jobs already dispatched — only enrich from DB (avoid double Wheelsys work).
+        if (config('queue.default') !== 'sync') {
+            return;
+        }
+
         $id = array_shift($this->lookupQueueIds);
         $index = $this->indexForMessageId($id);
         if ($index === null) {
