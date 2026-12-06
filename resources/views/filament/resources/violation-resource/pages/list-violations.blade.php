@@ -134,11 +134,16 @@
             @foreach ($dayGroups as $day)
                 @php
                     $dayKey = (string) $day['key'];
-                    $dayOpen = $this->isViolationGroupOpen($dayKey);
                 @endphp
-                <div wire:key="vday-{{ $dayKey }}" @class(['vio-acc-day', 'vio-acc-open' => $dayOpen, 'vio-acc-pending' => ($day['not_imported_count'] ?? 0) > 0])>
+                {{-- Alpine-only expand: avoid Livewire round-trip (rebuilding day groups + morphing Filament table). --}}
+                <div
+                    wire:key="vday-{{ $dayKey }}"
+                    x-data="{ open: false }"
+                    :class="{ 'vio-acc-open': open }"
+                    @class(['vio-acc-day', 'vio-acc-pending' => ($day['not_imported_count'] ?? 0) > 0])
+                >
                     <div class="vio-acc-head">
-                        <button type="button" class="vio-acc-toggle" wire:click="toggleViolationGroup('{{ addcslashes($dayKey, "\\'") }}')">
+                        <button type="button" class="vio-acc-toggle" @click="open = !open">
                             <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                 <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                             </svg>
@@ -181,17 +186,21 @@
                         <span class="vio-acc-count">{{ $day['fine_count'] }}</span>
                     </div>
 
-                    @if ($dayOpen)
-                        <div class="vio-acc-day-body">
+                    <template x-if="open">
+                    <div class="vio-acc-day-body">
                             @foreach ($day['files'] as $file)
                                 @php
                                     $fileKey = (string) $file['key'];
-                                    $fileOpen = $this->isViolationGroupOpen($fileKey);
                                     $logs = $file['logs'];
                                 @endphp
-                                <div wire:key="vfile-{{ $fileKey }}" @class(['vio-acc', 'vio-acc-open' => $fileOpen, 'vio-acc-pending' => ($file['not_imported_count'] ?? 0) > 0])>
+                                <div
+                                    wire:key="vfile-{{ $fileKey }}"
+                                    x-data="{ open: false }"
+                                    :class="{ 'vio-acc-open': open }"
+                                    @class(['vio-acc', 'vio-acc-pending' => ($file['not_imported_count'] ?? 0) > 0])
+                                >
                                     <div class="vio-acc-head">
-                                        <button type="button" class="vio-acc-toggle" wire:click="toggleViolationGroup('{{ addcslashes($fileKey, "\\'") }}')">
+                                        <button type="button" class="vio-acc-toggle" @click="open = !open">
                                             <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                                 <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
                                             </svg>
@@ -231,8 +240,8 @@
                                         <span class="vio-acc-count">{{ count($logs) }}</span>
                                     </div>
 
-                                    @if ($fileOpen)
-                                        <div class="vio-acc-body">
+                                    <template x-if="open">
+                                    <div class="vio-acc-body">
                                             @php
                                                 $readyInFile = 0;
                                                 foreach ($logs as $groupLog) {
@@ -463,11 +472,11 @@
                                                 </table>
                                             </div>
                                         </div>
-                                    @endif
+                                    </template>
                                 </div>
                             @endforeach
                         </div>
-                    @endif
+                    </template>
                 </div>
             @endforeach
 

@@ -30,13 +30,6 @@ class ListViolations extends ListRecords
     public string $browseMode = 'days';
 
     /**
-     * Expanded day / file accordion keys on the grouped browse view.
-     *
-     * @var list<string>
-     */
-    public array $openViolationGroups = [];
-
-    /**
      * Selected fine ids for bulk authority reply (days browse mode).
      *
      * @var list<string>
@@ -48,7 +41,6 @@ class ListViolations extends ListRecords
         parent::mount();
 
         $this->browseMode = 'days';
-        $this->openViolationGroups = [];
         $this->selectedReplyIds = [];
     }
 
@@ -63,25 +55,6 @@ class ListViolations extends ListRecords
         $mode = is_string($value) && $value === 'table' ? 'table' : 'days';
         $this->browseMode = $mode;
         $this->selectedReplyIds = [];
-    }
-
-    public function toggleViolationGroup(string $key): void
-    {
-        if (in_array($key, $this->openViolationGroups, true)) {
-            $this->openViolationGroups = array_values(array_filter(
-                $this->openViolationGroups,
-                static fn (string $open): bool => $open !== $key
-            ));
-
-            return;
-        }
-
-        $this->openViolationGroups[] = $key;
-    }
-
-    public function isViolationGroupOpen(string $key): bool
-    {
-        return in_array($key, $this->openViolationGroups, true);
     }
 
     /**
