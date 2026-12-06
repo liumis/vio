@@ -125,8 +125,18 @@
             style="display:none;"
         >
             <span class="vio-acc-update-spin" aria-hidden="true"></span>
-            Updating Wheelsys status…
+            Queuing Wheelsys update…
         </div>
+        @if (filled($wheelsysVerifyCacheKey))
+            <div
+                wire:poll.3s="pollWheelsysVerify"
+                class="vio-acc-update-banner"
+                style="display:flex;"
+            >
+                <span class="vio-acc-update-spin" aria-hidden="true"></span>
+                Checking Wheelsys in the background…
+            </div>
+        @endif
         @php $dayGroups = $this->violationDayGroups; @endphp
         @if ($dayGroups === [])
             <p class="text-sm text-gray-500">No imported fines yet.</p>
@@ -134,13 +144,23 @@
             @foreach ($dayGroups as $day)
                 @php
                     $dayKey = (string) $day['key'];
-                    $dayOpen = $this->isViolationDayOpen($dayKey);
                 @endphp
+                {{-- Alpine day open + sessionStorage so file lazy-load remorph keeps the day open --}}
                 <div
                     wire:key="vday-{{ $dayKey }}"
+                    x-data="{
+                        open: false,
+                        init() {
+                            try { this.open = sessionStorage.getItem(@js('vio-vday-'.$dayKey)) === '1'; } catch (e) {}
+                        },
+                        toggle() {
+                            this.open = !this.open;
+                            try { sessionStorage.setItem(@js('vio-vday-'.$dayKey), this.open ? '1' : '0'); } catch (e) {}
+                        }
+                    }"
+                    :class="{ 'vio-acc-open': open }"
                     @class([
                         'vio-acc-day',
-                        'vio-acc-open' => $dayOpen,
                         'vio-acc-pending' => ($day['not_imported_count'] ?? 0) > 0,
                     ])
                 >
@@ -148,7 +168,7 @@
                         <button
                             type="button"
                             class="vio-acc-toggle"
-                            wire:click="toggleViolationDay('{{ addcslashes($dayKey, "\\'") }}')"
+                            @click="toggle()"
                         >
                             <svg class="vio-acc-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                                 <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd" />
@@ -186,14 +206,13 @@
                             <span wire:loading.remove wire:target="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')">Update status</span>
                             <span wire:loading.inline-flex wire:target="updateWheelsysStatus('{{ addcslashes($dayKey, "\\'") }}')" style="display:none;align-items:center;gap:6px;">
                                 <span class="vio-acc-update-spin" aria-hidden="true"></span>
-                                Updating…
+                                Queuing…
                             </span>
                         </button>
                         <span class="vio-acc-count">{{ $day['fine_count'] }}</span>
                     </div>
 
-                    @if ($dayOpen)
-                        <div class="vio-acc-day-body">
+                    <div class="vio-acc-day-body" x-show="open" x-cloak>
                             @foreach ($day['files'] as $file)
                                 @php
                                     $fileKey = (string) $file['key'];
@@ -259,8 +278,7 @@
                                     @endif
                                 </div>
                             @endforeach
-                        </div>
-                    @endif
+                    </div>
                 </div>
             @endforeach
 

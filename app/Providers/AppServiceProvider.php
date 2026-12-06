@@ -38,7 +38,7 @@ class AppServiceProvider extends ServiceProvider
         Table::configureUsing(function (Table $table): void {
             $table
                 ->paginationPageOptions([10, 25, 50, 100, 'all'])
-                ->defaultPaginationPageOption(100);
+                ->defaultPaginationPageOption(25);
         });
 
         EmailSetting::applyRuntimeMailConfig();

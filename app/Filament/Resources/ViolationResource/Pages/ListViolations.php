@@ -5,17 +5,18 @@ namespace App\Filament\Resources\ViolationResource\Pages;
 use App\Filament\Concerns\InteractsWithFineInformavimas;
 use App\Filament\Pages\WheelsExcelExport;
 use App\Filament\Resources\ViolationResource;
+use App\Jobs\VerifyWheelsysImportsJob;
 use App\Models\FineProcessLog;
-use App\Support\ActivityLogger;
 use App\Support\FineReplyReadiness;
 use App\Support\IncomingFineReplyBuilder;
 use App\Support\IncomingFineReplySender;
-use App\Support\WheelsysImportVerifier;
 use Filament\Actions\Action;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Throwable;
 
 class ListViolations extends ListRecords
@@ -33,13 +34,6 @@ class ListViolations extends ListRecords
     public bool $tableMounted = false;
 
     /**
-     * Open day accordion keys (day:Y-m-d|unknown). Livewire so file lazy-load remorphs keep state.
-     *
-     * @var list<string>
-     */
-    public array $openViolationDays = [];
-
-    /**
      * File keys whose fine rows are loaded into HTML (file:{batch}).
      *
      * @var list<string>
@@ -53,6 +47,9 @@ class ListViolations extends ListRecords
      */
     public array $selectedReplyIds = [];
 
+    /** Cache key while a background Update status job is running. */
+    public ?string $wheelsysVerifyCacheKey = null;
+
     /** @var array<string, list<FineProcessLog>> */
     private array $violationFileLogsCache = [];
 
@@ -62,9 +59,9 @@ class ListViolations extends ListRecords
 
         $this->browseMode = 'days';
         $this->tableMounted = false;
-        $this->openViolationDays = [];
         $this->loadedViolationFiles = [];
         $this->selectedReplyIds = [];
+        $this->wheelsysVerifyCacheKey = null;
     }
 
     public function setBrowseMode(string $mode): void
@@ -86,18 +83,6 @@ class ListViolations extends ListRecords
         $this->selectedReplyIds = [];
     }
 
-    public function toggleViolationDay(string $dayKey): void
-    {
-        if (in_array($dayKey, $this->openViolationDays, true)) {
-            $this->openViolationDays = array_values(array_filter(
-                $this->openViolationDays,
-                static fn (string $k): bool => $k !== $dayKey
-            ));
-        } else {
-            $this->openViolationDays[] = $dayKey;
-        }
-    }
-
     public function toggleViolationFile(string $fileKey): void
     {
         if (in_array($fileKey, $this->loadedViolationFiles, true)) {
@@ -109,11 +94,6 @@ class ListViolations extends ListRecords
         } else {
             $this->loadedViolationFiles[] = $fileKey;
         }
-    }
-
-    public function isViolationDayOpen(string $dayKey): bool
-    {
-        return in_array($dayKey, $this->openViolationDays, true);
     }
 
     public function isViolationFileLoaded(string $fileKey): bool
@@ -371,12 +351,7 @@ class ListViolations extends ListRecords
 
     private function logLooksLikeEpaslaugos(FineProcessLog $log): bool
     {
-        $authority = $log->relationLoaded('authority') ? $log->authority : null;
-        if ($authority === null) {
-            return false;
-        }
-
-        return str_contains(strtolower((string) ($authority->email_pattern ?? '')), 'anr.gov');
+        return FineReplyReadiness::isEpaslaugos($log);
     }
 
     /**
@@ -440,7 +415,7 @@ class ListViolations extends ListRecords
     }
 
     /**
-     * Confirm selected (or scoped day/file) fines exist in Wheelsys — first+last bookends per file.
+     * Queue Wheelsys bookend check — UI stays responsive; pollWheelsysVerify shows the toast.
      *
      * @param  string|null  $scopeKey  file:{batch} | day:{Y-m-d|unknown} | null (selection / all awaiting)
      */
@@ -483,7 +458,6 @@ class ListViolations extends ListRecords
                 $q->whereNull('wheels_import_status')
                     ->orWhere('wheels_import_status', FineProcessLog::WHEELS_IMPORT_AWAITING)
                     ->orWhere('wheels_import_status', FineProcessLog::WHEELS_IMPORT_MISSING)
-                    // Imported middle bookend rows often lack wheels_violation_id (no Wheels link).
                     ->orWhere(function ($inner): void {
                         $inner->where('wheels_import_status', FineProcessLog::WHEELS_IMPORT_IMPORTED)
                             ->where(function ($idQ): void {
@@ -494,15 +468,14 @@ class ListViolations extends ListRecords
             });
 
         if ($scopedIds !== null) {
-            // Strict: only rows currently shown under this day/file header.
             $query->whereIn('id', $scopedIds);
         } elseif ($selectedIds !== []) {
             $query->whereIn('id', $selectedIds);
         }
 
-        $logs = $query->orderBy('id')->limit(200)->get();
+        $ids = $query->orderBy('id')->limit(200)->pluck('id')->map(static fn ($id): int => (int) $id)->all();
 
-        if ($logs->isEmpty()) {
+        if ($ids === []) {
             Notification::make()
                 ->warning()
                 ->title('Nothing to update')
@@ -517,44 +490,65 @@ class ListViolations extends ListRecords
             return;
         }
 
-        try {
-            $result = app(WheelsysImportVerifier::class)->verifyMany($logs, Auth::id());
-        } catch (Throwable $e) {
-            Notification::make()
-                ->danger()
-                ->title('Update Wheelsys status failed')
-                ->body($e->getMessage())
-                ->seconds(12)
-                ->send();
+        $cacheKey = 'vio-wheels-verify:'.(Auth::id() ?? 0).':'.Str::uuid()->toString();
+        Cache::put($cacheKey, ['status' => 'pending'], now()->addMinutes(5));
+        $this->wheelsysVerifyCacheKey = $cacheKey;
+
+        $job = new VerifyWheelsysImportsJob(
+            logIds: $ids,
+            userId: Auth::id() ? (int) Auth::id() : null,
+            scopeLabel: $scopeLabel,
+            scopeKey: is_string($scopeKey) ? $scopeKey : null,
+            resultCacheKey: $cacheKey,
+            source: 'violations',
+        );
+
+        // UI click: never block the Livewire request. Worker if available, else afterResponse.
+        if (config('queue.default') !== 'sync') {
+            dispatch($job);
+        } else {
+            dispatch($job)->afterResponse();
+        }
+
+        Notification::make()
+            ->success()
+            ->title('Update queued')
+            ->body(($scopeLabel ? $scopeLabel.' · ' : '').count($ids).' fine(s) — checking Wheelsys in the background…')
+            ->seconds(8)
+            ->send();
+    }
+
+    public function pollWheelsysVerify(): void
+    {
+        if (! filled($this->wheelsysVerifyCacheKey)) {
+            return;
+        }
+
+        $payload = Cache::get($this->wheelsysVerifyCacheKey);
+        if (! is_array($payload)) {
+            $this->wheelsysVerifyCacheKey = null;
 
             return;
         }
 
-        ActivityLogger::log('Wheels: verify imports (Imported fines)', Auth::user(), null, [
-            'verified' => $result['verified'],
-            'missing' => $result['missing'],
-            'skipped' => $result['skipped'],
-            'batches' => $result['batches'] ?? 0,
-            'checked' => $logs->count(),
-            'scope' => $scopeKey,
-            'strategy' => 'bookends',
-            'source' => 'violations',
-        ]);
-
-        $batchBit = ($result['batches'] ?? 0) > 0
-            ? ' · '.$result['batches'].' file(s) via first+last'
-            : '';
-        $scopeBit = $scopeLabel ? $scopeLabel.' · ' : '';
-        $body = $scopeBit.'Checked '.$logs->count().' fine(s): '.$result['verified'].' in Wheels · '.$result['missing'].' missing · '.$result['skipped'].' skipped'.$batchBit;
-        $notification = Notification::make()
-            ->title('Wheelsys status updated')
-            ->body($body)
-            ->seconds(10);
-        if ($result['verified'] > 0 && $result['missing'] === 0) {
-            $notification->success();
-        } else {
-            $notification->warning();
+        $status = (string) ($payload['status'] ?? 'pending');
+        if ($status === 'pending') {
+            return;
         }
+
+        Cache::forget($this->wheelsysVerifyCacheKey);
+        $this->wheelsysVerifyCacheKey = null;
+
+        $notification = Notification::make()
+            ->title((string) ($payload['title'] ?? 'Wheelsys status'))
+            ->body((string) ($payload['body'] ?? ''))
+            ->seconds(10);
+
+        match ((string) ($payload['tone'] ?? 'warning')) {
+            'success' => $notification->success(),
+            'danger' => $notification->danger(),
+            default => $notification->warning(),
+        };
         $notification->send();
     }
 

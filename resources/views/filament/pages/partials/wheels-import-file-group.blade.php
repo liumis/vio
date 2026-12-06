@@ -2,7 +2,8 @@
     /** @var array<string, mixed> $group */
     $groupKey = (string) $group['key'];
     $isOpen = $this->isBatchOpen($groupKey);
-    $groupLogs = $group['logs'] ?? [];
+    $groupLogs = $isOpen ? $this->logsForGroup($groupKey) : [];
+    $fineCount = (int) ($group['fine_count'] ?? count($group['log_ids'] ?? []));
     $nested = ! empty($nested);
 @endphp
 <div
@@ -38,7 +39,7 @@
                 {{ ($group['import_status'] ?? '') === 'imported' ? 'Imported' : $group['import_label'] }}
             </span>
         @endif
-        <span class="vio-acc-count">{{ count($groupLogs) }}</span>
+        <span class="vio-acc-count">{{ $fineCount }}</span>
     </button>
 
     @if ($isOpen)

@@ -68,6 +68,9 @@ class WheelsExcelExport extends Page
      */
     public array $openBatches = ['__new__'];
 
+    /** @var array<string, list<FineProcessLog>> */
+    private array $groupLogsCache = [];
+
     public function mount(): void
     {
         $this->selectedIds = [];
@@ -79,6 +82,7 @@ class WheelsExcelExport extends Page
         $this->importPickerShowImported = false;
         $this->importPickerQuery = '';
         $this->openBatches = ['__new__'];
+        $this->groupLogsCache = [];
     }
 
     public function updatedFileFilters(): void
@@ -344,18 +348,20 @@ class WheelsExcelExport extends Page
 
         // "New" only on Awaiting — Imported fines are always tied to an import file.
         if ($this->listTab === 'awaiting' && $this->fileFilters === []) {
+            $newIds = array_map(static fn (FineProcessLog $l): int => (int) $l->id, $built['newLogs']);
             $groups[] = [
                 'key' => '__new__',
                 'title' => 'New · not in a file yet',
-                'subtitle' => $built['newLogs'] === []
+                'subtitle' => $newIds === []
                     ? 'None waiting'
-                    : count($built['newLogs']).' ready for Start import',
+                    : count($newIds).' ready for Start import',
                 'sharepoint_url' => null,
                 'is_new' => true,
                 'import_status' => 'new',
                 'import_label' => 'Not in file',
                 'imported_at_label' => null,
-                'logs' => $built['newLogs'],
+                'fine_count' => count($newIds),
+                'log_ids' => $newIds,
             ];
         }
 
@@ -399,7 +405,7 @@ class WheelsExcelExport extends Page
                 ];
             }
             $days[$dayKey]['files'][] = $fileGroup;
-            $days[$dayKey]['fine_count'] += count($fileGroup['logs']);
+            $days[$dayKey]['fine_count'] += (int) ($fileGroup['fine_count'] ?? count($fileGroup['log_ids'] ?? []));
         }
 
         uasort($days, static fn (array $a, array $b): int => strcmp($b['sort'], $a['sort']));
@@ -490,13 +496,15 @@ class WheelsExcelExport extends Page
      *     is_new: bool,
      *     import_status: 'imported'|'not_imported'|'partial',
      *     import_label: string,
-     *     logs: list<FineProcessLog>
+     *     fine_count: int,
+     *     log_ids: list<int>
      * }
      */
     private function makeFileGroupPayload(string $batch, array $file): array
     {
         $importMeta = $this->fileImportStatus($file['logs']);
         $importedAtLabel = $importMeta['imported_at_label'];
+        $logIds = array_map(static fn (FineProcessLog $l): int => (int) $l->id, $file['logs']);
         $subtitleParts = [];
         if ($file['subtitle']) {
             $subtitleParts[] = 'Prepared '.$file['subtitle'];
@@ -504,7 +512,7 @@ class WheelsExcelExport extends Page
         if ($importedAtLabel !== null) {
             $subtitleParts[] = 'Imported '.$importedAtLabel;
         }
-        $subtitleParts[] = count($file['logs']).' fine(s)';
+        $subtitleParts[] = count($logIds).' fine(s)';
 
         return [
             'key' => $batch,
@@ -515,7 +523,8 @@ class WheelsExcelExport extends Page
             'is_new' => false,
             'import_status' => $importMeta['status'],
             'import_label' => $importMeta['label'],
-            'logs' => $file['logs'],
+            'fine_count' => count($logIds),
+            'log_ids' => $logIds,
         ];
     }
 
@@ -575,27 +584,13 @@ class WheelsExcelExport extends Page
                 $this->openBatches,
                 static fn (string $open): bool => $open !== $key
             ));
+            unset($this->groupLogsCache[$key]);
 
             return;
         }
 
+        // Day expand = file headers only (do not auto-open every file table).
         $this->openBatches[] = $key;
-
-        // Expanding an import day → expand all files inside it.
-        if (str_starts_with($key, 'day:')) {
-            foreach ($this->logDayGroups as $day) {
-                if ((string) ($day['key'] ?? '') !== $key) {
-                    continue;
-                }
-                foreach ($day['files'] as $file) {
-                    $fileKey = (string) ($file['key'] ?? '');
-                    if ($fileKey !== '' && ! in_array($fileKey, $this->openBatches, true)) {
-                        $this->openBatches[] = $fileKey;
-                    }
-                }
-                break;
-            }
-        }
     }
 
     public function isBatchOpen(string $key): bool
@@ -603,18 +598,67 @@ class WheelsExcelExport extends Page
         return in_array($key, $this->openBatches, true);
     }
 
+    /**
+     * Fine rows for one accordion group — loaded only when that group is open.
+     *
+     * @return list<FineProcessLog>
+     */
+    public function logsForGroup(string $key): array
+    {
+        if (isset($this->groupLogsCache[$key])) {
+            return $this->groupLogsCache[$key];
+        }
+
+        $ids = $this->logIdsForGroupKey($key);
+        if ($ids === []) {
+            return $this->groupLogsCache[$key] = [];
+        }
+
+        $byId = FineProcessLog::query()
+            ->with(['authority'])
+            ->whereIn('id', $ids)
+            ->get()
+            ->keyBy('id');
+
+        $ordered = [];
+        foreach ($ids as $id) {
+            $log = $byId->get($id);
+            if ($log instanceof FineProcessLog) {
+                $ordered[] = $log;
+            }
+        }
+
+        return $this->groupLogsCache[$key] = $ordered;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function logIdsForGroupKey(string $key): array
+    {
+        foreach ($this->logGroups as $group) {
+            if ((string) ($group['key'] ?? '') === $key) {
+                return array_values(array_map('intval', $group['log_ids'] ?? []));
+            }
+        }
+
+        foreach ($this->logDayGroups as $day) {
+            foreach ($day['files'] ?? [] as $file) {
+                if ((string) ($file['key'] ?? '') === $key) {
+                    return array_values(array_map('intval', $file['log_ids'] ?? []));
+                }
+            }
+        }
+
+        return [];
+    }
+
     public function selectGroup(string $key): void
     {
         $ids = [];
-        foreach ($this->logGroups as $group) {
-            if ((string) ($group['key'] ?? '') !== $key) {
-                continue;
-            }
-            foreach ($group['logs'] as $log) {
-                if ($this->rowIsSelectable($log)) {
-                    // Strings so wire:model checkbox values match.
-                    $ids[] = (string) $log->id;
-                }
+        foreach ($this->logsForGroup($key) as $log) {
+            if ($this->rowIsSelectable($log)) {
+                $ids[] = (string) $log->id;
             }
         }
 

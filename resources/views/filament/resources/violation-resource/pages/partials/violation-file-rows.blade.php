@@ -58,7 +58,7 @@
                 @foreach ($logs as $log)
                     @php
                         $reply = \App\Support\FineReplyReadiness::forLog($log);
-                        $isEpaslaugos = ($reply['channel'] ?? '') === 'epaslaugos';
+                        $isEpaslaugos = \App\Support\FineReplyReadiness::isEpaslaugos($log);
                         $needsAuthorityEmail = ! $isEpaslaugos && ! filled($log->email_sent_at);
                         $bulkSendable = $this->rowIsBulkSendable($log);
                         $isImported = $log->wheels_import_status === \App\Models\FineProcessLog::WHEELS_IMPORT_IMPORTED;

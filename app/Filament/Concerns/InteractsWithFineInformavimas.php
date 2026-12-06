@@ -310,31 +310,15 @@ trait InteractsWithFineInformavimas
             return;
         }
 
-        try {
-            \App\Support\HttpTimeouts::extendPhpRuntime();
-            $result = app(\App\Support\WheelsysRentalDocumentArchiver::class)
-                ->archiveForLog($log->fresh() ?? $log, force: true);
-            $this->refreshSendAttachmentPreview();
-            $count = (int) ($result['count'] ?? 0);
-            Notification::make()
-                ->success()
-                ->title($count > 0 ? 'Contract fetched' : 'No new contract files')
-                ->body($count > 0
-                    ? $count.' file(s) on SharePoint — check Attachments below.'
-                    : 'Wheelsys had no new contract PDFs (or only notice copies).')
-                ->seconds(10)
-                ->send();
-        } catch (Throwable $e) {
-            // Slow / gateway issues: finish after the HTTP response without needing queue:work.
-            Notification::make()
-                ->warning()
-                ->title('RNT fetch continues in background')
-                ->body($e->getMessage().' · Attachments will refresh shortly — or click Retest attach.')
-                ->seconds(12)
-                ->send();
-            $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false, via: 'afterResponse');
-            $this->js('setTimeout(() => $wire.refreshSendAttachmentPreview(), 12000)');
-        }
+        // UI path: always afterResponse (never block the modal on Wheelsys/SharePoint).
+        $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false, via: 'afterResponse');
+        Notification::make()
+            ->success()
+            ->title('Fetching contract…')
+            ->body('Download continues after this response — Attachments refresh in a few seconds.')
+            ->seconds(8)
+            ->send();
+        $this->js('setTimeout(() => $wire.refreshSendAttachmentPreview(), 8000)');
     }
 
     public function openTemplateEditor(): void

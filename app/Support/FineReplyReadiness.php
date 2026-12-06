@@ -76,23 +76,14 @@ final class FineReplyReadiness
                 ->first();
         }
 
-        $channel = 'unknown';
-        if ($authority) {
-            $channel = str_contains(strtolower((string) $authority->email_pattern), 'anr.gov')
-                ? 'epaslaugos'
-                : 'email';
-            $templateEarly = app(IncomingFineReplyBuilder::class)->resolveMailTemplate($authority, $party);
-            if ($templateEarly === '' && $channel === 'email') {
-                $missing[] = 'mail_template';
-            }
-        } else {
-            $missing[] = 'authority';
-        }
-
-        // Same required template tokens as IncomingFineReplyBuilder::build().
-        // Corporate informee (no physical Driver): birth date is not required.
+        $channel = self::channelFromAuthority($authority);
         if ($authority) {
             $template = app(IncomingFineReplyBuilder::class)->resolveMailTemplate($authority, $party);
+            if ($template === '' && $channel === 'email') {
+                $missing[] = 'mail_template';
+            }
+            // Same required template tokens as IncomingFineReplyBuilder::build().
+            // Corporate informee (no physical Driver): birth date is not required.
             if ($template !== '') {
                 $companyCode = trim((string) (
                     $wheelsys['corporate_tax_id']
@@ -117,6 +108,8 @@ final class FineReplyReadiness
                     }
                 }
             }
+        } else {
+            $missing[] = 'authority';
         }
 
         if ($channel === 'email' && $authority) {
@@ -240,6 +233,39 @@ final class FineReplyReadiness
         }
 
         return 'warning';
+    }
+
+    /**
+     * Cheap channel flag for list badges — no template / token work.
+     *
+     * @return 'email'|'epaslaugos'|'unknown'
+     */
+    public static function channelForLog(FineProcessLog $log): string
+    {
+        $authority = $log->relationLoaded('authority')
+            ? $log->authority
+            : ($log->authority_id ? Authority::query()->find($log->authority_id) : null);
+
+        return self::channelFromAuthority($authority);
+    }
+
+    public static function isEpaslaugos(FineProcessLog $log): bool
+    {
+        return self::channelForLog($log) === 'epaslaugos';
+    }
+
+    /**
+     * @return 'email'|'epaslaugos'|'unknown'
+     */
+    public static function channelFromAuthority(?Authority $authority): string
+    {
+        if ($authority === null) {
+            return 'unknown';
+        }
+
+        return str_contains(strtolower((string) ($authority->email_pattern ?? '')), 'anr.gov')
+            ? 'epaslaugos'
+            : 'email';
     }
 
     /**

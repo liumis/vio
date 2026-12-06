@@ -338,7 +338,9 @@ class FineProcessLog extends Model
      * Start RNT archive when rental is known.
      * By default only for authorities that require a contract (Find driver auto-path).
      *
-     * @param  'queue'|'afterResponse'  $via  queue = DB worker; afterResponse = same PHP process after HTTP (no worker needed)
+     * @param  'queue'|'afterResponse'  $via
+     *   queue = background worker (Find driver / workflow auto-path)
+     *   afterResponse = UI button path — same PHP process after HTTP, no queue:work needed
      * Returns true when work was dispatched.
      */
     public function queueRentalContractArchiveIfNeeded(
