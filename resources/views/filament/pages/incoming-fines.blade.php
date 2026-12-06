@@ -115,25 +115,35 @@
         .vio-chip-violet { background: #f5f3ff; color: #6d28d9; }
         .vio-chip-indigo { background: #eef2ff; color: #4338ca; }
         .vio-tip { position: relative; display: block; max-width: 28rem; z-index: 1; }
+        .vio-tip-chip { display: inline-flex; }
         .vio-tip-trigger {
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
             font-weight: 600; cursor: default; border-bottom: 1px dotted #94a3b8;
         }
-        .vio-tip-panel {
-            display: none; position: absolute; left: 0; bottom: calc(100% + 8px);
-            z-index: 5; width: min(28rem, 70vw); max-height: 14rem; overflow: auto;
-            padding: 12px 14px; border-radius: 10px; background: #0f172a; color: #e2e8f0;
-            font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+        {{-- Floated via x-teleport=body — absolute panels clip inside overflow-x-auto tables. --}}
+        .vio-tip-float {
+            position: fixed;
+            z-index: 2147483001;
+            max-width: min(28rem, 70vw);
+            max-height: 14rem;
+            overflow: auto;
+            padding: 12px 14px;
+            border-radius: 10px;
+            background: #0f172a;
+            color: #e2e8f0;
+            font-size: 12px;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            word-break: break-word;
             box-shadow: 0 16px 40px rgba(15,23,42,.28);
             pointer-events: none;
         }
-        .vio-tip:hover .vio-tip-panel,
-        .vio-tip:focus-within .vio-tip-panel { display: block; }
-        .vio-tip-chip { position: relative; display: inline-flex; z-index: 1; }
-        .vio-tip-chip .vio-tip-panel {
-            left: 0; right: auto; width: max-content; max-width: min(18rem, 70vw);
+        .vio-tip-float.vio-tip-float-chip {
+            max-width: min(18rem, 70vw);
+            width: max-content;
             white-space: pre-line;
         }
+        [x-cloak] { display: none !important; }
         .vio-footer-bar {
             z-index: 40 !important;
             background: rgba(255,255,255,.92) !important;
@@ -586,9 +596,24 @@
                                 </td>
                                 <td>
                                     @if ($preview !== '')
-                                        <div class="vio-tip" tabindex="0">
-                                            <div class="vio-tip-trigger">{{ $subject !== '' ? $subject : '(no subject)' }}</div>
-                                            <div class="vio-tip-panel">{{ $preview }}</div>
+                                        <div
+                                            class="vio-tip"
+                                            x-data="vioTableTip({ text: @js($preview) })"
+                                            @mouseenter="showTip($refs.trigger)"
+                                            @mouseleave="hideTip()"
+                                            @focusin="showTip($refs.trigger)"
+                                            @focusout="hideTip()"
+                                        >
+                                            <div class="vio-tip-trigger" x-ref="trigger" tabindex="0">{{ $subject !== '' ? $subject : '(no subject)' }}</div>
+                                            <template x-teleport="body">
+                                                <div
+                                                    class="vio-tip-float"
+                                                    x-cloak
+                                                    x-show="show"
+                                                    :style="style"
+                                                    x-text="text"
+                                                ></div>
+                                            </template>
                                         </div>
                                     @else
                                         <div style="font-weight: 600; max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
@@ -649,9 +674,24 @@
                                         @elseif ($lookup === 'needs_review')
                                             <span class="vio-chip vio-chip-critical" title="{{ $row['lookup_detail'] ?? 'Multiple drivers that day' }}">Needs review · multi driver</span>
                                         @elseif ($lookup === 'not_found' && is_array($lookupGap))
-                                            <span class="vio-tip vio-tip-chip" tabindex="0">
-                                                <span class="vio-chip vio-chip-warn vio-tip-trigger" style="border-bottom: 0; cursor: help;">{{ $lookupGap['chip'] }}</span>
-                                                <span class="vio-tip-panel">{{ $lookupGap['tooltip'] }}</span>
+                                            <span
+                                                class="vio-tip vio-tip-chip"
+                                                x-data="vioTableTip({ text: @js($lookupGap['tooltip']), chip: true })"
+                                                @mouseenter="showTip($refs.trigger)"
+                                                @mouseleave="hideTip()"
+                                                @focusin="showTip($refs.trigger)"
+                                                @focusout="hideTip()"
+                                            >
+                                                <span class="vio-chip vio-chip-warn vio-tip-trigger" x-ref="trigger" tabindex="0" style="border-bottom: 0; cursor: help;">{{ $lookupGap['chip'] }}</span>
+                                                <template x-teleport="body">
+                                                    <div
+                                                        class="vio-tip-float vio-tip-float-chip"
+                                                        x-cloak
+                                                        x-show="show"
+                                                        :style="style"
+                                                        x-text="text"
+                                                    ></div>
+                                                </template>
                                             </span>
                                         @elseif ($lookup === 'not_found')
                                             <span class="vio-chip vio-chip-warn">Not found · retry</span>
@@ -1224,4 +1264,47 @@
             </div>
         </div>
     @endif
+
+    <script>
+        {{-- Never name methods open()/close() — Alpine can fall through to window.open(HTMLElement) → /[object HTMLDivElement] --}}
+        (function () {
+            const factory = function (opts) {
+                opts = opts || {};
+                return {
+                    show: false,
+                    style: '',
+                    text: String(opts.text ?? ''),
+                    chip: !!opts.chip,
+                    showTip(el) {
+                        if (! el || typeof el.getBoundingClientRect !== 'function') {
+                            return;
+                        }
+                        const r = el.getBoundingClientRect();
+                        const maxW = this.chip
+                            ? Math.min(18 * 16, window.innerWidth * 0.7)
+                            : Math.min(28 * 16, window.innerWidth * 0.7);
+                        const width = this.chip ? 'max-content' : (maxW + 'px');
+                        const left = Math.max(8, Math.min(r.left, window.innerWidth - maxW - 8));
+                        let top = r.bottom + 8;
+                        let transform = '';
+                        if (top + 200 > window.innerHeight) {
+                            top = r.top - 8;
+                            transform = 'translateY(-100%)';
+                        }
+                        this.style = 'left:' + left + 'px;top:' + top + 'px;width:' + width + ';max-width:' + maxW + 'px;transform:' + transform + ';';
+                        this.show = true;
+                    },
+                    hideTip() {
+                        this.show = false;
+                    },
+                };
+            };
+            window.vioTableTip = factory;
+            document.addEventListener('alpine:init', function () {
+                if (window.Alpine && typeof window.Alpine.data === 'function') {
+                    window.Alpine.data('vioTableTip', factory);
+                }
+            });
+        })();
+    </script>
 </x-filament-panels::page>
