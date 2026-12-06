@@ -335,12 +335,17 @@ class FineProcessLog extends Model
     }
 
     /**
-     * Queue background RNT archive when rental is known.
+     * Start RNT archive when rental is known.
      * By default only for authorities that require a contract (Find driver auto-path).
-     * Returns true when a job was dispatched.
+     *
+     * @param  'queue'|'afterResponse'  $via  queue = DB worker; afterResponse = same PHP process after HTTP (no worker needed)
+     * Returns true when work was dispatched.
      */
-    public function queueRentalContractArchiveIfNeeded(bool $force = false, bool $onlyIfRequired = true): bool
-    {
+    public function queueRentalContractArchiveIfNeeded(
+        bool $force = false,
+        bool $onlyIfRequired = true,
+        string $via = 'queue',
+    ): bool {
         if (! filled($this->rental_id)) {
             return false;
         }
@@ -353,7 +358,13 @@ class FineProcessLog extends Model
             return false;
         }
 
-        \App\Jobs\ArchiveRentalDocumentsJob::dispatch((int) $this->id, $force);
+        $logId = (int) $this->id;
+        if ($via === 'afterResponse') {
+            // Runs after the browser gets the response — no queue:work required.
+            \App\Jobs\ArchiveRentalDocumentsJob::dispatchAfterResponse($logId, $force);
+        } else {
+            \App\Jobs\ArchiveRentalDocumentsJob::dispatch($logId, $force);
+        }
 
         try {
             $workflow = is_array($this->workflow) ? $this->workflow : [];

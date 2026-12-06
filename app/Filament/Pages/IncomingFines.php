@@ -1561,7 +1561,8 @@ class IncomingFines extends Page implements HasForms
                 }
 
                 try {
-                    $log->fresh()?->queueRentalContractArchiveIfNeeded();
+                    // HTTP request: afterResponse so RNT fetch does not depend on queue:work.
+                    $log->fresh()?->queueRentalContractArchiveIfNeeded(via: 'afterResponse');
                 } catch (Throwable) {
                     // Non-fatal — manual Fetch contract still available later.
                 }

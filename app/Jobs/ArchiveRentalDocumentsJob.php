@@ -5,7 +5,6 @@ namespace App\Jobs;
 use App\Models\FineProcessLog;
 use App\Support\WheelsysRentalDocumentArchiver;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -14,8 +13,9 @@ use Throwable;
 
 /**
  * Background Wheelsys → SharePoint RNT/contract archive for one fine.
+ * Also used via dispatchAfterResponse() for UI Fetch (no queue worker required).
  */
-class ArchiveRentalDocumentsJob implements ShouldBeUnique, ShouldQueue
+class ArchiveRentalDocumentsJob implements ShouldQueue
 {
     use Dispatchable;
     use InteractsWithQueue;
@@ -26,18 +26,10 @@ class ArchiveRentalDocumentsJob implements ShouldBeUnique, ShouldQueue
 
     public int $tries = 2;
 
-    /** Prevent duplicate auto-fetches while one is queued/running. */
-    public int $uniqueFor = 180;
-
     public function __construct(
         public int $logId,
         public bool $force = false,
     ) {
-    }
-
-    public function uniqueId(): string
-    {
-        return 'rnt-archive-'.$this->logId.($this->force ? '-force' : '');
     }
 
     public function handle(): void

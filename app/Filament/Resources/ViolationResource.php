@@ -345,11 +345,11 @@ class ViolationResource extends Resource
                     ->action(function (FineProcessLog $record): void {
                         Notification::make()
                             ->info()
-                            ->title('RNT fetch queued')
-                            ->body('Running in the background — refresh the row in a few seconds.')
+                            ->title('RNT fetch started')
+                            ->body('Downloading after this response — refresh the row in a few seconds.')
                             ->send();
 
-                        $record->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false);
+                        $record->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false, via: 'afterResponse');
                     }),
                 Tables\Actions\Action::make('chargeFailed')
                     ->label('Nepavyko nuskaičiuoti')

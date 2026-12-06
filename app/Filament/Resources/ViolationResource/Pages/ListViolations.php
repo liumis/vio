@@ -602,11 +602,12 @@ class ListViolations extends ListRecords
 
         Notification::make()
             ->info()
-            ->title('RNT fetch queued')
-            ->body('Running in the background — refresh in a few seconds.')
+            ->title('RNT fetch started')
+            ->body('Downloading after this response — refresh in a few seconds.')
             ->send();
 
-        $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false);
+        // afterResponse: works even when queue:work is idle / busy.
+        $log->queueRentalContractArchiveIfNeeded(force: true, onlyIfRequired: false, via: 'afterResponse');
     }
 
     protected function getHeaderActions(): array
