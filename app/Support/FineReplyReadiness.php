@@ -26,8 +26,9 @@ final class FineReplyReadiness
      */
     public static function forLog(FineProcessLog $log, ?array $wheelsys = null): array
     {
-        $memoKey = (string) ($log->id ?? 0).'|'.($wheelsys === null ? 'log' : 'w');
-        if ($wheelsys === null && isset(self::$memo[$memoKey])) {
+        $fromLogOnly = $wheelsys === null;
+        $memoKey = (string) ($log->id ?? 0).'|'.($fromLogOnly ? 'log' : 'w');
+        if ($fromLogOnly && isset(self::$memo[$memoKey])) {
             return self::$memo[$memoKey];
         }
 
@@ -177,7 +178,8 @@ final class FineReplyReadiness
             ];
         }
 
-        if ($wheelsys === null) {
+        // Memo only for log-only lookups — $wheelsys is always an array by here.
+        if ($fromLogOnly) {
             self::$memo[$memoKey] = $result;
         }
 
