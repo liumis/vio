@@ -1581,11 +1581,13 @@ class IncomingFines extends Page implements HasForms
             return;
         }
 
-        if (($this->previewDraft['reply_channel'] ?? '') === 'epaslaugos') {
+        // ePaslaugos normally has no email — allow send when To is filled (manual test override).
+        if (($this->previewDraft['reply_channel'] ?? '') === 'epaslaugos'
+            && ! filled($this->previewDraft['to'] ?? null)) {
             Notification::make()
                 ->warning()
                 ->title('ANR/ROIK — ne el. laišku')
-                ->body('Duomenis teikti per IRD ePaslaugas (Transporto priemonės naudotojo teikimas), ne į auto-anr-no-reply.')
+                ->body('Duomenis teikti per IRD ePaslaugas. Arba įrašyk To ir spausk Send testui.')
                 ->send();
 
             return;

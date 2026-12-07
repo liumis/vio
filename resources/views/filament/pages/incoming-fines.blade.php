@@ -1079,9 +1079,11 @@
                                 wire:keydown.enter.prevent
                                 class="mt-1 w-full rounded-lg border-gray-300 text-sm shadow-sm"
                                 style="padding: 10px 12px;"
-                                placeholder="{{ ($previewDraft['reply_channel'] ?? '') === 'epaslaugos' ? '— ePaslaugos (ne el. paštas) —' : '' }}"
-                                @disabled(($previewDraft['reply_channel'] ?? '') === 'epaslaugos')
+                                placeholder="{{ ($previewDraft['reply_channel'] ?? '') === 'epaslaugos' ? 'Optional — fill to send a test email' : '' }}"
                             />
+                            @if (($previewDraft['reply_channel'] ?? '') === 'epaslaugos')
+                                <span class="mt-1 block text-xs text-slate-500">ePaslaugos normally needs no To — editable for manual test send.</span>
+                            @endif
                         </label>
                         <label class="block">
                             <span class="text-xs font-semibold uppercase text-gray-500">Subject</span>
@@ -1239,7 +1241,8 @@
                         <x-filament::button color="warning" wire:click="markEpaslaugosDone">
                             Mark ePaslaugos done
                         </x-filament::button>
-                    @elseif (($previewDraft['info_pdf_template'] ?? '') === 'latvia')
+                    @endif
+                    @if (($previewDraft['info_pdf_template'] ?? '') === 'latvia')
                         <x-filament::button color="info" wire:click="prepareLatviaMarksign" wire:loading.attr="disabled" wire:target="prepareLatviaMarksign">
                             <span wire:loading.remove wire:target="prepareLatviaMarksign">MarkSign LV raštą</span>
                             <span wire:loading wire:target="prepareLatviaMarksign">MarkSign…</span>

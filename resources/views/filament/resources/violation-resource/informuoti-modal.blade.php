@@ -21,9 +21,12 @@
             || filled($wheelsysSelected['rental_id'] ?? null)
             || filled($informuotiRentalId ?? null);
     @endphp
+    {{-- Teleport out of Filament layout so backdrop covers sidebar + footer (same stacking trap as vio-busy-overlay). --}}
+    <div wire:ignore.self x-data>
+        <template x-teleport="body">
     <div
-        class="fixed inset-0 flex items-start justify-center overflow-y-auto"
-        style="z-index: 100; padding: 24px;"
+        class="fixed inset-0 flex items-center justify-center"
+        style="z-index: 200; padding: 16px;"
         wire:key="informuoti-overlay-{{ $informuotiLogId ?? 'x' }}"
         wire:init="loadInformuotiExtras"
         x-data="{ tab: @js($defaultTab) }"
@@ -31,11 +34,43 @@
         {{-- Dedicated backdrop: avoids wire:click.self closing the modal after Livewire re-renders on To/Subject blur. --}}
         <div
             class="absolute inset-0"
-            style="background: rgba(15, 23, 42, 0.5);"
+            style="background: rgba(15, 23, 42, 0.55);"
             wire:click="closeInformuoti"
             aria-hidden="true"
         ></div>
         <style>
+            .vio-im-card {
+                position: relative;
+                z-index: 1;
+                display: flex;
+                flex-direction: column;
+                width: 100%;
+                max-width: 56rem;
+                max-height: calc(100vh - 32px);
+                overflow: hidden;
+                border-radius: 12px;
+                background: #fff;
+                border: 1px solid rgba(15,23,42,.08);
+                box-shadow: 0 20px 40px rgba(15,23,42,.18);
+            }
+            .vio-im-head,
+            .vio-im-tabs-wrap,
+            .vio-im-foot {
+                flex-shrink: 0;
+                background: #fff;
+            }
+            .vio-im-body {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow-x: hidden;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+            }
+            .vio-im-foot {
+                border-top: 1px solid #e2e8f0;
+                background: rgba(255,255,255,.97);
+                box-shadow: 0 -8px 24px rgba(15,23,42,.06);
+            }
             .vio-im-tabs {
                 display: flex;
                 flex-wrap: wrap;
@@ -99,18 +134,18 @@
             }
             @media (max-width: 720px) {
                 .vio-im-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+                .vio-im-card { max-height: calc(100vh - 16px); border-radius: 10px; }
             }
             [x-cloak] { display: none !important; }
         </style>
         <div
-            class="relative w-full rounded-xl bg-white shadow-xl"
-            style="z-index: 1; max-width: 56rem; margin: 16px 0; box-shadow: 0 20px 40px rgba(15,23,42,.18); border: 1px solid rgba(15,23,42,.08);"
+            class="vio-im-card"
             wire:click.stop
             wire:keydown.enter.stop
             x-on:click.stop
             x-on:mousedown.stop
         >
-            <div class="flex items-start justify-between gap-4" style="padding: 20px 24px 12px; border-bottom: 1px solid #eef2f7;">
+            <div class="vio-im-head flex items-start justify-between gap-4" style="padding: 20px 24px 12px; border-bottom: 1px solid #eef2f7;">
                 <div style="padding-right: 12px; min-width: 0;">
                     <h2 class="text-lg font-semibold text-gray-950" style="margin: 0;">
                         Preview / Send
@@ -128,7 +163,7 @@
                 <x-filament::button size="sm" color="gray" wire:click="closeInformuoti">Close</x-filament::button>
             </div>
 
-            <div style="padding: 12px 24px 14px;">
+            <div class="vio-im-tabs-wrap" style="padding: 12px 24px 14px; border-bottom: 1px solid #eef2f7;">
                 <div class="vio-im-tabs" role="tablist">
                     <button
                         type="button"
@@ -158,6 +193,7 @@
                 </div>
             </div>
 
+            <div class="vio-im-body">
             {{-- Tab 1: received mail --}}
             <div x-show="tab === 'mail'" x-cloak style="padding: 16px 24px 8px;">
                 <div class="grid gap-3 sm:grid-cols-3" style="margin-bottom: 14px;">
@@ -320,8 +356,11 @@
                                 wire:keydown.enter.prevent
                                 class="mt-1 w-full rounded-lg border-gray-300 text-sm shadow-sm"
                                 style="padding: 10px 12px;"
-                                @disabled($isEpaslaugos)
+                                placeholder="{{ $isEpaslaugos ? 'Optional — fill to send a test email' : '' }}"
                             />
+                            @if ($isEpaslaugos)
+                                <span class="mt-1 block text-xs text-slate-500">ePaslaugos normally needs no To — editable for manual test send.</span>
+                            @endif
                         </label>
                         <label class="block">
                             <span class="text-xs font-semibold uppercase text-gray-500">Subject</span>
@@ -437,7 +476,7 @@
                         @endif
                     </div>
 
-                    <div class="overflow-auto rounded-lg border border-gray-200 bg-white" style="max-height: 280px; padding: 8px;">
+                    <div class="overflow-auto rounded-lg border border-gray-200 bg-white" style="max-height: 220px; padding: 8px;">
                         {!! $previewDraft['body_html'] ?? '' !!}
                     </div>
 
@@ -454,29 +493,31 @@
                         </label>
                     @endif
                 </div>
+            </div>
+            </div>{{-- /.vio-im-body --}}
 
-                <div class="flex flex-wrap justify-end gap-2" style="padding: 16px 24px;">
-                    <x-filament::button color="gray" wire:click="closeInformuoti">Close</x-filament::button>
-                    @unless (! empty($wheelsAlreadyImported))
-                        <x-filament::button color="gray" wire:click="createInWheelsys">Create in Wheels</x-filament::button>
-                        <x-filament::button color="gray" wire:click="markWheelsCreated">Mark Wheels done</x-filament::button>
-                    @endunless
-                    @if ($isEpaslaugos)
-                        <x-filament::button color="warning" wire:click="markEpaslaugosDone">Mark ePaslaugos done</x-filament::button>
-                    @else
-                        <x-filament::button color="primary" wire:click="sendReply" wire:loading.attr="disabled" wire:target="sendReply">
-                            <span wire:loading.remove wire:target="sendReply">
-                                @if (! empty($previewDraft['info_pdf_template']))
-                                    Send reply + PDF
-                                @else
-                                    Send reply
-                                @endif
-                            </span>
-                            <span wire:loading wire:target="sendReply">Sending…</span>
-                        </x-filament::button>
-                    @endif
-                </div>
+            <div class="vio-im-foot flex flex-wrap justify-end gap-2" style="padding: 14px 24px;" x-show="tab === 'compose'" x-cloak>
+                <x-filament::button color="gray" wire:click="closeInformuoti">Close</x-filament::button>
+                @unless (! empty($wheelsAlreadyImported))
+                    <x-filament::button color="gray" wire:click="createInWheelsys">Create in Wheels</x-filament::button>
+                    <x-filament::button color="gray" wire:click="markWheelsCreated">Mark Wheels done</x-filament::button>
+                @endunless
+                @if ($isEpaslaugos)
+                    <x-filament::button color="warning" wire:click="markEpaslaugosDone">Mark ePaslaugos done</x-filament::button>
+                @endif
+                <x-filament::button color="primary" wire:click="sendReply" wire:loading.attr="disabled" wire:target="sendReply">
+                    <span wire:loading.remove wire:target="sendReply">
+                        @if (! empty($previewDraft['info_pdf_template']))
+                            Send reply + PDF
+                        @else
+                            Send reply
+                        @endif
+                    </span>
+                    <span wire:loading wire:target="sendReply">Sending…</span>
+                </x-filament::button>
             </div>
         </div>
+    </div>
+        </template>
     </div>
 @endif
