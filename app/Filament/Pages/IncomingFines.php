@@ -2,7 +2,6 @@
 
 namespace App\Filament\Pages;
 
-use App\Jobs\LookupIncomingFineRentalJob;
 use App\Models\Authority;
 use App\Models\EmailSetting;
 use App\Models\FineProcessLog;
@@ -111,6 +110,9 @@ class IncomingFines extends Page implements HasForms
      */
     public array $lookupQueueIds = [];
 
+    /** DB rows still status=lookup_queued (survives closing the page). */
+    public int $pendingDbLookupCount = 0;
+
     public ?int $previewIndex = null;
 
     /** Original inbound HTML (Graph) for manual review when OCR/extract fails. */
@@ -138,6 +140,84 @@ class IncomingFines extends Page implements HasForms
         $this->form->fill([
             'days' => 3,
         ]);
+        $this->refreshPendingDbLookupCount();
+    }
+
+    /**
+     * Called on page paint — resume Find-driver queue after close/refresh.
+     */
+    public function bootLookupResume(): void
+    {
+        $this->refreshPendingDbLookupCount();
+
+        if ($this->results !== []) {
+            $this->enrichResultsFromDb();
+            $this->rehydrateLookupQueueFromResults();
+            $this->refreshPendingDbLookupCount();
+
+            return;
+        }
+
+        // No inbox rows in memory, but DB still has lookup_queued → auto Fetch + continue.
+        if ($this->pendingDbLookupCount > 0) {
+            $this->resumeQueuedLookups();
+        }
+    }
+
+    /**
+     * Re-load inbox if needed, rehydrate queued ids, drain one immediately; poll continues the rest.
+     */
+    public function resumeQueuedLookups(): void
+    {
+        \App\Support\HttpTimeouts::extendPhpRuntime();
+
+        if ($this->results === []) {
+            $this->fetch();
+        } else {
+            $this->enrichResultsFromDb();
+            $this->rehydrateLookupQueueFromResults();
+        }
+
+        $this->refreshPendingDbLookupCount();
+
+        if ($this->lookupQueueIds === [] && $this->pendingDbLookupCount === 0) {
+            Notification::make()
+                ->success()
+                ->title('Nothing left to resume')
+                ->body('No Find-driver rows are still queued.')
+                ->send();
+
+            return;
+        }
+
+        if ($this->lookupQueueIds === [] && $this->pendingDbLookupCount > 0) {
+            Notification::make()
+                ->warning()
+                ->title($this->pendingDbLookupCount.' queued in DB, not in this inbox window')
+                ->body('Increase “days” and Fetch, then Resume again.')
+                ->seconds(10)
+                ->send();
+
+            return;
+        }
+
+        $left = count($this->lookupQueueIds);
+        $this->processNextLookupInQueue();
+        $this->refreshPendingDbLookupCount();
+
+        Notification::make()
+            ->success()
+            ->title('Resumed Find driver')
+            ->body($left.' in queue — keep this page open; one lookup every few seconds.')
+            ->send();
+    }
+
+    public function refreshPendingDbLookupCount(): void
+    {
+        $this->pendingDbLookupCount = (int) FineProcessLog::query()
+            ->where('status', 'lookup_queued')
+            ->where('updated_at', '>=', now()->subDays(14))
+            ->count();
     }
 
     public function form(Form $form): Form
@@ -427,6 +507,7 @@ class IncomingFines extends Page implements HasForms
         try {
             $this->results = app(IncomingFineMailScanner::class)->scan($days);
             $this->enrichResultsFromDb();
+            $this->rehydrateLookupQueueFromResults();
             $config = EmailSetting::graphConfig();
             $this->mailbox = $config['inbox_mailbox'] !== '' ? $config['inbox_mailbox'] : $config['from_email'];
 
@@ -597,11 +678,9 @@ class IncomingFines extends Page implements HasForms
             $this->results[$index]['lookup_missing'] = [];
             $this->persistLookupQueuedStub($row, $userId);
 
-            // Background worker if queue ≠ sync (php artisan queue:work). UI poll drains otherwise.
-            if (config('queue.default') !== 'sync') {
-                LookupIncomingFineRentalJob::dispatch($row, $userId ? (int) $userId : null);
-            }
-
+            // UI drain via wire:poll (one lookup per tick) — does not depend on queue:work.
+            // Do not also dispatch LookupIncomingFineRentalJob here: with QUEUE_CONNECTION=database
+            // and no worker, jobs sit forever as "Queued"; with a worker + poll we'd double-hit Wheelsys.
             if (! in_array($id, $this->lookupQueueIds, true)) {
                 $this->lookupQueueIds[] = $id;
             }
@@ -613,22 +692,25 @@ class IncomingFines extends Page implements HasForms
         Notification::make()
             ->success()
             ->title($queued.' lookup(s) queued')
-            ->body('Processing in the background — you can keep working. Status updates as each finishes.')
+            ->body('Keep this page open — one Find driver runs every few seconds. Status updates as each finishes.')
             ->send();
     }
 
     /**
-     * Drain one queued lookup per poll tick (UI stays usable).
-     * When database queue workers are available, jobs may finish first — we then only refresh from DB.
+     * Drain one queued lookup per poll tick (UI stays usable; no queue worker required).
      */
     public function processNextLookupInQueue(): void
     {
+        // Re-pick rows stuck as lookup_queued after refresh / lost Livewire state.
+        $this->rehydrateLookupQueueFromResults();
+
         if ($this->lookupQueueIds === []) {
             return;
         }
 
-        // Prefer DB results if a worker already finished the job.
+        // Refresh if another tab / prior request already finished a row.
         $this->enrichResultsFromDb();
+        $this->rehydrateLookupQueueFromResults();
         $this->lookupQueueIds = array_values(array_filter(
             $this->lookupQueueIds,
             function (string $id): bool {
@@ -645,11 +727,6 @@ class IncomingFines extends Page implements HasForms
         ));
 
         if ($this->lookupQueueIds === []) {
-            return;
-        }
-
-        // Async queue: jobs already dispatched — only enrich from DB (avoid double Wheelsys work).
-        if (config('queue.default') !== 'sync') {
             return;
         }
 
@@ -671,11 +748,35 @@ class IncomingFines extends Page implements HasForms
             $this->results[$index]['lookup_detail'] = $e->getMessage();
             $this->results[$index]['lookup_missing'] = ['error'];
         }
+
+        $this->refreshPendingDbLookupCount();
     }
 
     public function getHasLookupQueueProperty(): bool
     {
-        return $this->lookupQueueIds !== [];
+        if ($this->lookupQueueIds !== []) {
+            return true;
+        }
+
+        foreach ($this->results as $row) {
+            if (($row['lookup_status'] ?? '') === 'queued') {
+                return true;
+            }
+        }
+
+        return $this->pendingDbLookupCount > 0;
+    }
+
+    public function getLookupQueueRemainingProperty(): int
+    {
+        $fromResults = 0;
+        foreach ($this->results as $row) {
+            if (($row['lookup_status'] ?? '') === 'queued') {
+                $fromResults++;
+            }
+        }
+
+        return max(count($this->lookupQueueIds), $fromResults, $this->pendingDbLookupCount);
     }
 
     private function indexForMessageId(string $messageId): ?int
@@ -687,6 +788,22 @@ class IncomingFines extends Page implements HasForms
         }
 
         return null;
+    }
+
+    /**
+     * After page refresh, Livewire loses lookupQueueIds while DB rows stay lookup_queued.
+     */
+    private function rehydrateLookupQueueFromResults(): void
+    {
+        foreach ($this->results as $row) {
+            if (($row['lookup_status'] ?? '') !== 'queued') {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? ''));
+            if ($id !== '' && ! in_array($id, $this->lookupQueueIds, true)) {
+                $this->lookupQueueIds[] = $id;
+            }
+        }
     }
 
     /**
@@ -828,6 +945,9 @@ class IncomingFines extends Page implements HasForms
             $merged['selection_locked'] = $this->rowSelectionLocked($merged);
             $this->results[$i] = $merged;
         }
+
+        $this->rehydrateLookupQueueFromResults();
+        $this->refreshPendingDbLookupCount();
     }
 
     public function openDetails(int $index): void

@@ -62,8 +62,23 @@ final class IncomingFineReplySender
         }
 
         $rntAttached = [];
-        if ($log !== null && $this->draftRequiresContract($draft, $log)) {
-            $rntFiles = $this->rentalContractAttachments($log);
+        $requiresContract = $log !== null && $this->draftRequiresContract($draft, $log);
+        $userSelectedContracts = false;
+        if ($includeKeys !== null) {
+            foreach (array_keys($includeKeys) as $key) {
+                if (str_starts_with((string) $key, 'contract:')) {
+                    $userSelectedContracts = true;
+                    break;
+                }
+            }
+        }
+
+        // Preview shows SharePoint RNT for any rental; send must attach them when checked —
+        // not only when the authority requires a contract (Julianus).
+        if ($log !== null && ($requiresContract || $userSelectedContracts)) {
+            $rntFiles = $requiresContract
+                ? $this->rentalContractAttachments($log)
+                : $this->sharePointContractAttachments($log);
             foreach ($rntFiles as $rnt) {
                 if ($includeKeys !== null && ! isset($includeKeys[$this->attachmentSelectionKey('contract', $rnt['name'])])) {
                     continue;
@@ -71,9 +86,14 @@ final class IncomingFineReplySender
                 $attachments[] = $rnt;
                 $rntAttached[] = $rnt['name'];
             }
-            if ($includeKeys !== null && $rntFiles !== [] && $rntAttached === []) {
+            if ($requiresContract && $includeKeys !== null && $rntFiles !== [] && $rntAttached === []) {
                 throw new RuntimeException(
                     'Contract (RNT) is required for this authority — keep at least one contract PDF selected.'
+                );
+            }
+            if ($requiresContract && $rntAttached === []) {
+                throw new RuntimeException(
+                    'Contract (RNT) is required for this authority, but no contract PDF could be attached.'
                 );
             }
         }
@@ -232,6 +252,77 @@ final class IncomingFineReplySender
             : ($log->authority_id ? \App\Models\Authority::query()->find($log->authority_id) : null);
 
         return $authority?->requiresContract() === true;
+    }
+
+    /**
+     * Optional attach path: download already-archived RNT PDFs from SharePoint (matches modal preview).
+     *
+     * @return list<array{path:string,name:string,content_type:string}>
+     */
+    private function sharePointContractAttachments(FineProcessLog $log): array
+    {
+        $previewRows = $this->mergeSharePointContractUrls($log, []);
+        if ($previewRows === []) {
+            // Fall back to a live Wheelsys pull when SharePoint has nothing yet.
+            if (! filled($log->rental_id)) {
+                return [];
+            }
+
+            try {
+                return $this->rentalContractAttachments($log);
+            } catch (\Throwable) {
+                return [];
+            }
+        }
+
+        $workflow = is_array($log->workflow) ? $log->workflow : [];
+        $stored = is_array($workflow['sharepoint_rnt_documents'] ?? null)
+            ? $workflow['sharepoint_rnt_documents']
+            : [];
+        $folder = trim((string) ($stored['folder'] ?? ''));
+        if ($folder === '') {
+            $folder = app(IncomingFineDocumentArchiver::class)->documentFolderPathForLog($log);
+        }
+
+        $disk = Storage::disk('local');
+        $dir = 'private/rnt-send/'.$log->id.'-'.uniqid('', true);
+        $disk->makeDirectory($dir);
+
+        $out = [];
+        $seen = [];
+        foreach ($previewRows as $row) {
+            $name = basename(str_replace('\\', '/', (string) ($row['name'] ?? 'rnt.pdf')));
+            $name = preg_replace('/[\/\\\\:*?"<>|]+/', '-', $name) ?: 'rnt.pdf';
+            $lower = strtolower($name);
+            if ($name === '' || isset($seen[$lower]) || ! str_ends_with($lower, '.pdf')) {
+                continue;
+            }
+            if (FineProcessLog::sharePointFileLooksLikeFineNotice($name, $log->reference)) {
+                continue;
+            }
+            $seen[$lower] = true;
+
+            try {
+                $binary = app(MicrosoftGraphSharePoint::class)->download($name, $folder !== '' ? $folder : null);
+                if ($binary === '' || ! str_starts_with($binary, '%PDF')) {
+                    continue;
+                }
+                $relative = $dir.'/'.$name;
+                $disk->put($relative, $binary);
+                if (! $disk->exists($relative) || $disk->size($relative) < 1) {
+                    continue;
+                }
+                $out[] = [
+                    'path' => $relative,
+                    'name' => $name,
+                    'content_type' => 'application/pdf',
+                ];
+            } catch (\Throwable) {
+                // Skip missing/failed SharePoint files; others still attach.
+            }
+        }
+
+        return $out;
     }
 
     /**

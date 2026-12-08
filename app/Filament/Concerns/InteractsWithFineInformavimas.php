@@ -259,37 +259,57 @@ trait InteractsWithFineInformavimas
     }
 
     /**
-     * Default-select every preview file; keep prior unchecked choices across refresh.
+     * Default selection: notice always on; RNT only when authority requires contract.
+     * Keep prior unchecked/checked choices across refresh.
      */
     private function syncSendAttachmentSelection(): void
     {
+        $requiresContract = ! empty($this->sendAttachmentPreview['requires_contract'])
+            || ! empty($this->previewDraft['requires_contract']);
+
         $keys = [];
+        $defaultOn = [];
         foreach (['notice', 'contracts'] as $group) {
             foreach ($this->sendAttachmentPreview[$group] ?? [] as $file) {
                 $key = trim((string) ($file['key'] ?? ''));
-                if ($key !== '') {
-                    $keys[] = $key;
+                if ($key === '') {
+                    continue;
+                }
+                $keys[] = $key;
+                $isContract = str_starts_with($key, 'contract:');
+                if (! $isContract || $requiresContract) {
+                    $defaultOn[] = $key;
                 }
             }
         }
         $keys = array_values(array_unique($keys));
+        $defaultOn = array_values(array_unique($defaultOn));
 
         $prevSelected = $this->sendAttachmentSelected;
         $prevKnown = $this->sendAttachmentKnownKeys;
+
+        // First open → notice (+ RNT only if required).
+        if ($prevKnown === []) {
+            $this->sendAttachmentSelected = $defaultOn;
+            $this->sendAttachmentKnownKeys = $keys;
+
+            return;
+        }
+
         $selected = [];
         foreach ($keys as $key) {
             $isNew = ! in_array($key, $prevKnown, true);
-            if ($isNew || in_array($key, $prevSelected, true)) {
+            if ($isNew) {
+                // New files after Fetch/refresh: same defaults (RNT only if required).
+                if (in_array($key, $defaultOn, true)) {
+                    $selected[] = $key;
+                }
+            } elseif (in_array($key, $prevSelected, true)) {
                 $selected[] = $key;
             }
         }
 
-        // First open (no known keys yet) → select all.
-        if ($prevKnown === []) {
-            $selected = $keys;
-        }
-
-        $this->sendAttachmentSelected = $selected;
+        $this->sendAttachmentSelected = array_values(array_unique($selected));
         $this->sendAttachmentKnownKeys = $keys;
     }
 

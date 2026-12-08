@@ -14,7 +14,13 @@
         <div class="flex flex-wrap items-center justify-between gap-2" style="margin: 0 0 8px;">
             <div>
                 <p class="text-xs font-semibold uppercase text-amber-900" style="margin: 0;">Attachments on send</p>
-                <p class="text-[11px] text-amber-800" style="margin: 4px 0 0;">Uncheck files you do not want to send (e.g. receipts).</p>
+                <p class="text-[11px] text-amber-800" style="margin: 4px 0 0;">
+                    @if ($requiresContract)
+                        Contract PDFs are selected by default (required). Uncheck anything you do not want to send.
+                    @else
+                        Notice selected by default. Contract PDFs are optional — check only if you want them attached.
+                    @endif
+                </p>
             </div>
             <div class="flex flex-wrap gap-2">
                 <x-filament::button size="xs" color="gray" wire:click="refreshSendAttachmentPreview" wire:loading.attr="disabled">

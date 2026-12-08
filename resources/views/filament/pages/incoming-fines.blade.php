@@ -325,18 +325,48 @@
             <a href="{{ \App\Filament\Pages\WheelsExcelExport::getUrl() }}">To Wheelsys</a>.
         </p>
 
-        @if ($this->hasLookupQueue)
-            <div
-                wire:poll.2s="processNextLookupInQueue"
-                class="mt-3 rounded-lg px-3 py-2 text-sm"
-                style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#e2e8f0;"
-                aria-live="polite"
-            >
-                Looking up drivers in queue —
-                <strong style="color:#fff;">{{ count($lookupQueueIds) }}</strong> left.
-                You can keep working.
-            </div>
-        @endif
+        <div wire:init="bootLookupResume">
+            @if ($this->hasLookupQueue)
+                <div
+                    wire:poll.2s="processNextLookupInQueue"
+                    class="mt-3 flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 text-sm"
+                    style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#e2e8f0;"
+                    aria-live="polite"
+                >
+                    <span>
+                        Find driver queue —
+                        <strong style="color:#fff;">{{ $this->lookupQueueRemaining }}</strong> left.
+                        Keep this page open; resumes after refresh.
+                    </span>
+                    <button
+                        type="button"
+                        wire:click="resumeQueuedLookups"
+                        class="rounded-md px-2.5 py-1 text-xs font-semibold"
+                        style="background:#fff;color:#0f172a;border:0;cursor:pointer;"
+                    >
+                        Resume now
+                    </button>
+                </div>
+            @elseif ($pendingDbLookupCount > 0)
+                <div
+                    class="mt-3 flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 text-sm"
+                    style="background:rgba(251,191,36,.18);border:1px solid rgba(251,191,36,.45);color:#fef3c7;"
+                    aria-live="polite"
+                >
+                    <span>
+                        <strong style="color:#fff;">{{ $pendingDbLookupCount }}</strong> Find-driver lookup(s) still queued from earlier.
+                    </span>
+                    <button
+                        type="button"
+                        wire:click="resumeQueuedLookups"
+                        class="rounded-md px-2.5 py-1 text-xs font-semibold"
+                        style="background:#fff;color:#0f172a;border:0;cursor:pointer;"
+                    >
+                        Resume
+                    </button>
+                </div>
+            @endif
+        </div>
     </div>
 
     <form wire:submit="fetch" class="vio-toolbar">
