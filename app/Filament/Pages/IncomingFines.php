@@ -155,6 +155,11 @@ class IncomingFines extends Page implements HasForms
             $this->rehydrateLookupQueueFromResults();
             $this->refreshPendingDbLookupCount();
 
+            // Rows already on screen as Queued — kick one now; wire:poll drains the rest.
+            if ($this->lookupQueueIds !== []) {
+                $this->processNextLookupInQueue();
+            }
+
             return;
         }
 
