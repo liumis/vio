@@ -110,8 +110,11 @@ class IncomingFines extends Page implements HasForms
      */
     public array $lookupQueueIds = [];
 
-    /** DB rows still status=lookup_queued (survives closing the page). */
+    /** DB rows still status=lookup_queued / lookup_running (survives closing the page). */
     public int $pendingDbLookupCount = 0;
+
+    /** Message id currently running afterResponse lookup (avoid double-fire / CF pile-up). */
+    public ?string $lookupInFlightId = null;
 
     public ?int $previewIndex = null;
 
@@ -144,45 +147,46 @@ class IncomingFines extends Page implements HasForms
     }
 
     /**
-     * Called on page paint — resume Find-driver queue after close/refresh.
+     * Called on page paint — rehydrate only. Never sync-lookup here (Cloudflare 504).
+     * wire:poll drains via afterResponse.
      */
     public function bootLookupResume(): void
     {
+        $this->releaseStaleLookupRunning();
         $this->refreshPendingDbLookupCount();
 
-        if ($this->results !== []) {
-            $this->enrichResultsFromDb();
-            $this->rehydrateLookupQueueFromResults();
+        if ($this->results === []) {
+            return;
+        }
+
+        $this->enrichResultsFromDb();
+        $this->rehydrateLookupQueueFromResults();
+        $this->refreshPendingDbLookupCount();
+    }
+
+    /**
+     * Re-load inbox if needed, then let poll/afterResponse drain (never Fetch+lookup in one request).
+     */
+    public function resumeQueuedLookups(): void
+    {
+        $this->releaseStaleLookupRunning();
+
+        if ($this->results === []) {
+            // Fetch alone — lookup continues on the next poll ticks (avoids CF 504).
+            $this->fetch();
             $this->refreshPendingDbLookupCount();
 
-            // Rows already on screen as Queued — kick one now; wire:poll drains the rest.
-            if ($this->lookupQueueIds !== []) {
-                $this->processNextLookupInQueue();
-            }
+            Notification::make()
+                ->success()
+                ->title('Inbox loaded — Find driver continuing')
+                ->body('Keep this page open; one lookup every few seconds.')
+                ->send();
 
             return;
         }
 
-        // No inbox rows in memory, but DB still has lookup_queued → auto Fetch + continue.
-        if ($this->pendingDbLookupCount > 0) {
-            $this->resumeQueuedLookups();
-        }
-    }
-
-    /**
-     * Re-load inbox if needed, rehydrate queued ids, drain one immediately; poll continues the rest.
-     */
-    public function resumeQueuedLookups(): void
-    {
-        \App\Support\HttpTimeouts::extendPhpRuntime();
-
-        if ($this->results === []) {
-            $this->fetch();
-        } else {
-            $this->enrichResultsFromDb();
-            $this->rehydrateLookupQueueFromResults();
-        }
-
+        $this->enrichResultsFromDb();
+        $this->rehydrateLookupQueueFromResults();
         $this->refreshPendingDbLookupCount();
 
         if ($this->lookupQueueIds === [] && $this->pendingDbLookupCount === 0) {
@@ -207,8 +211,8 @@ class IncomingFines extends Page implements HasForms
         }
 
         $left = count($this->lookupQueueIds);
+        // Kick one afterResponse; poll continues — do not block this Livewire request on Wheelsys.
         $this->processNextLookupInQueue();
-        $this->refreshPendingDbLookupCount();
 
         Notification::make()
             ->success()
@@ -220,9 +224,38 @@ class IncomingFines extends Page implements HasForms
     public function refreshPendingDbLookupCount(): void
     {
         $this->pendingDbLookupCount = (int) FineProcessLog::query()
-            ->where('status', 'lookup_queued')
+            ->whereIn('status', ['lookup_queued', 'lookup_running'])
             ->where('updated_at', '>=', now()->subDays(14))
             ->count();
+    }
+
+    /**
+     * lookup_running older than edge budget → treat as queued again (worker/process died).
+     */
+    private function releaseStaleLookupRunning(): void
+    {
+        $staleBefore = now()->subSeconds(max(60, \App\Support\HttpTimeouts::edge() + 30));
+
+        try {
+            FineProcessLog::query()
+                ->where('status', 'lookup_running')
+                ->where('updated_at', '<', $staleBefore)
+                ->update([
+                    'status' => 'lookup_queued',
+                    'error' => null,
+                ]);
+        } catch (Throwable) {
+        }
+
+        if ($this->lookupInFlightId !== null) {
+            $still = FineProcessLog::query()
+                ->where('graph_message_id', $this->lookupInFlightId)
+                ->where('status', 'lookup_running')
+                ->exists();
+            if (! $still) {
+                $this->lookupInFlightId = null;
+            }
+        }
     }
 
     public function form(Form $form): Form
@@ -702,20 +735,23 @@ class IncomingFines extends Page implements HasForms
     }
 
     /**
-     * Drain one queued lookup per poll tick (UI stays usable; no queue worker required).
+     * Drain one queued lookup per poll tick via afterResponse (CF-safe; no queue:work needed).
      */
     public function processNextLookupInQueue(): void
     {
-        // Re-pick rows stuck as lookup_queued after refresh / lost Livewire state.
+        $this->releaseStaleLookupRunning();
+
+        // Refresh finished rows from DB before starting another.
+        $this->enrichResultsFromDb();
         $this->rehydrateLookupQueueFromResults();
 
-        if ($this->lookupQueueIds === []) {
+        // One in flight — wait for DB status to leave lookup_running.
+        if ($this->lookupInFlightId !== null || $this->hasLookupRunningInResults()) {
+            $this->refreshPendingDbLookupCount();
+
             return;
         }
 
-        // Refresh if another tab / prior request already finished a row.
-        $this->enrichResultsFromDb();
-        $this->rehydrateLookupQueueFromResults();
         $this->lookupQueueIds = array_values(array_filter(
             $this->lookupQueueIds,
             function (string $id): bool {
@@ -724,7 +760,8 @@ class IncomingFines extends Page implements HasForms
                         continue;
                     }
 
-                    return ($row['lookup_status'] ?? '') === 'queued';
+                    return ($row['lookup_status'] ?? '') === 'queued'
+                        && ($row['lookup_running'] ?? false) !== true;
                 }
 
                 return false;
@@ -732,6 +769,8 @@ class IncomingFines extends Page implements HasForms
         ));
 
         if ($this->lookupQueueIds === []) {
+            $this->refreshPendingDbLookupCount();
+
             return;
         }
 
@@ -745,16 +784,60 @@ class IncomingFines extends Page implements HasForms
             return;
         }
 
-        try {
-            $this->results[$index]['lookup_detail'] = 'Looking up…';
-            $this->applyLookupToRow($index);
-        } catch (Throwable $e) {
-            $this->results[$index]['lookup_status'] = 'not_found';
-            $this->results[$index]['lookup_detail'] = $e->getMessage();
-            $this->results[$index]['lookup_missing'] = ['error'];
+        $row = $this->results[$index];
+        $userId = Auth::id();
+        $this->persistLookupRunningStub($row, $userId);
+        $this->lookupInFlightId = $id;
+        $this->results[$index]['lookup_detail'] = 'Looking up…';
+        $this->results[$index]['lookup_running'] = true;
+        $this->refreshPendingDbLookupCount();
+
+        // Return Livewire response first — Cloudflare must not wait on Wheelsys/OCR.
+        dispatch(function () use ($row, $userId, $id): void {
+            \App\Support\HttpTimeouts::boundForEdge();
+            try {
+                app(\App\Support\IncomingFineLookup::class)->lookup($row, $userId ? (int) $userId : null);
+            } catch (Throwable $e) {
+                try {
+                    $log = FineProcessLog::query()->firstOrNew(['graph_message_id' => $id]);
+                    $log->fill([
+                        'status' => 'lookup_missing',
+                        'error' => $e->getMessage() ?: 'Lookup timed out',
+                        'from_email' => $row['from_email'] ?? $log->from_email,
+                        'subject' => $row['subject'] ?? $log->subject,
+                        'workflow' => array_merge(is_array($log->workflow) ? $log->workflow : [], [
+                            'lookup_missing' => ['error'],
+                            'steps' => [['key' => 'lookup', 'ok' => false, 'detail' => $e->getMessage() ?: 'Lookup timed out']],
+                        ]),
+                    ])->save();
+                } catch (Throwable) {
+                }
+            }
+        })->afterResponse();
+    }
+
+    private function hasLookupRunningInResults(): bool
+    {
+        foreach ($this->results as $row) {
+            if (($row['lookup_running'] ?? false) === true) {
+                return true;
+            }
+            if (($row['lookup_detail'] ?? '') === 'Looking up…' && ($row['lookup_status'] ?? '') === 'queued') {
+                // Prefer DB truth on next enrich; still block another start this tick.
+                $id = trim((string) ($row['id'] ?? ''));
+                if ($id !== '' && FineProcessLog::query()
+                    ->where('graph_message_id', $id)
+                    ->where('status', 'lookup_running')
+                    ->exists()) {
+                    return true;
+                }
+            }
         }
 
-        $this->refreshPendingDbLookupCount();
+        return FineProcessLog::query()
+            ->where('status', 'lookup_running')
+            ->where('updated_at', '>=', now()->subMinutes(3))
+            ->exists();
     }
 
     public function getHasLookupQueueProperty(): bool
@@ -804,10 +887,65 @@ class IncomingFines extends Page implements HasForms
             if (($row['lookup_status'] ?? '') !== 'queued') {
                 continue;
             }
+            // Already running afterResponse — do not enqueue again.
+            if (($row['lookup_running'] ?? false) === true) {
+                continue;
+            }
             $id = trim((string) ($row['id'] ?? ''));
             if ($id !== '' && ! in_array($id, $this->lookupQueueIds, true)) {
                 $this->lookupQueueIds[] = $id;
             }
+        }
+
+        if ($this->lookupInFlightId !== null) {
+            $stillRunning = false;
+            foreach ($this->results as $row) {
+                if ((string) ($row['id'] ?? '') !== $this->lookupInFlightId) {
+                    continue;
+                }
+                // Only keep the lock while DB says this row is actively running.
+                $stillRunning = ($row['lookup_running'] ?? false) === true;
+                break;
+            }
+            if (! $stillRunning) {
+                $this->lookupInFlightId = null;
+            }
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function persistLookupRunningStub(array $row, mixed $userId): void
+    {
+        $messageId = trim((string) ($row['id'] ?? ''));
+        if ($messageId === '') {
+            return;
+        }
+
+        try {
+            $log = FineProcessLog::query()->firstOrNew(['graph_message_id' => $messageId]);
+            if (in_array($log->status, ['lookup_found', 'sent', 'lookup_ambiguous'], true)
+                || $log->wheels_export_status === FineProcessLog::WHEELS_EXPORT_EXPORTED) {
+                return;
+            }
+
+            $log->fill([
+                'mailbox' => $log->mailbox ?: app(MicrosoftGraphInbox::class)->mailbox(),
+                'from_email' => $row['from_email'] ?? $log->from_email,
+                'subject' => $row['subject'] ?? $log->subject,
+                'received_at' => filled($row['received_at'] ?? null)
+                    ? \Illuminate\Support\Carbon::parse((string) $row['received_at'])
+                    : $log->received_at,
+                'authority_id' => $row['authority_id'] ?? $log->authority_id,
+                'authority_name' => (($row['authority_name'] ?? '—') !== '—' ? $row['authority_name'] : $log->authority_name),
+                'status' => 'lookup_running',
+                'processed_by' => $userId ?? $log->processed_by,
+                'workflow' => array_merge(is_array($log->workflow) ? $log->workflow : [], [
+                    'steps' => [['key' => 'lookup', 'ok' => false, 'detail' => 'Looking up…']],
+                ]),
+            ])->save();
+        } catch (Throwable) {
         }
     }
 
@@ -879,6 +1017,7 @@ class IncomingFines extends Page implements HasForms
 
             $lookup = match (true) {
                 $log->status === 'lookup_queued' => 'queued',
+                $log->status === 'lookup_running' => 'queued',
                 $log->status === 'lookup_ambiguous'
                     || $log->wheels_export_status === FineProcessLog::WHEELS_EXPORT_NEEDS_REVIEW => 'needs_review',
                 $log->status === 'lookup_found'
@@ -889,6 +1028,7 @@ class IncomingFines extends Page implements HasForms
                 filled($log->vehicle) => 'not_found',
                 default => null,
             };
+            $lookupRunning = $log->status === 'lookup_running';
 
             $inExcelQueue = $log->wheels_export_status === FineProcessLog::WHEELS_EXPORT_PENDING
                 && filled($log->vehicle)
@@ -900,7 +1040,10 @@ class IncomingFines extends Page implements HasForms
             $lookupMissing = is_array($log->workflow['lookup_missing'] ?? null)
                 ? array_values(array_map('strval', $log->workflow['lookup_missing']))
                 : [];
-            if ($lookup === 'queued') {
+            if ($lookupRunning) {
+                $lookupDetail = 'Looking up…';
+                $lookupMissing = [];
+            } elseif ($lookup === 'queued') {
                 $lookupDetail = 'Queued — waiting…';
                 $lookupMissing = [];
             } elseif ($lookup === 'needs_review') {
@@ -938,6 +1081,7 @@ class IncomingFines extends Page implements HasForms
                 'ticket_time' => $log->ticket_time ?: ($row['ticket_time'] ?? ''),
                 'lookup_status' => $lookup,
                 'lookup_detail' => $lookupDetail,
+                'lookup_running' => $lookupRunning,
                 'lookup_missing' => $lookupMissing,
                 'excel_exported' => $excelExported,
                 'excel_batch' => $log->wheels_export_batch,

@@ -60,6 +60,8 @@ return [
         'long' => (int) env('VIO_HTTP_TIMEOUT_LONG', 600),
         // PHP / Livewire request ceiling (Read emails Fetch, Update status, …)
         'php' => (int) env('VIO_PHP_TIMEOUT', 600),
+        // Cloudflare-facing Find-driver poll ticks (must stay under gateway ~100s)
+        'edge' => (int) env('VIO_HTTP_TIMEOUT_EDGE', 45),
     ],
 
 ];

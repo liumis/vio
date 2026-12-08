@@ -339,7 +339,7 @@
             @endphp
             @if ($queueLeft > 0)
                 <div
-                    wire:poll.2s="processNextLookupInQueue"
+                    wire:poll.4s="processNextLookupInQueue"
                     class="mt-3 flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 text-sm"
                     style="{{ $queueFromDbOnly
                         ? 'background:rgba(251,191,36,.18);border:1px solid rgba(251,191,36,.45);color:#fef3c7;'
