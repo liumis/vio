@@ -116,6 +116,13 @@ class IncomingFines extends Page implements HasForms
     /** Message id currently running afterResponse lookup (avoid double-fire / CF pile-up). */
     public ?string $lookupInFlightId = null;
 
+    /**
+     * Message ids in the active Find-driver progress batch (for 7/10 next to the button).
+     *
+     * @var list<string>
+     */
+    public array $lookupBatchIds = [];
+
     public ?int $previewIndex = null;
 
     /** Original inbound HTML (Graph) for manual review when OCR/extract fails. */
@@ -161,6 +168,7 @@ class IncomingFines extends Page implements HasForms
 
         $this->enrichResultsFromDb();
         $this->rehydrateLookupQueueFromResults();
+        $this->syncLookupBatchFromQueue();
         $this->refreshPendingDbLookupCount();
     }
 
@@ -174,6 +182,7 @@ class IncomingFines extends Page implements HasForms
         if ($this->results === []) {
             // Fetch alone — lookup continues on the next poll ticks (avoids CF 504).
             $this->fetch();
+            $this->syncLookupBatchFromQueue();
             $this->refreshPendingDbLookupCount();
 
             Notification::make()
@@ -187,6 +196,7 @@ class IncomingFines extends Page implements HasForms
 
         $this->enrichResultsFromDb();
         $this->rehydrateLookupQueueFromResults();
+        $this->syncLookupBatchFromQueue();
         $this->refreshPendingDbLookupCount();
 
         if ($this->lookupQueueIds === [] && $this->pendingDbLookupCount === 0) {
@@ -700,6 +710,7 @@ class IncomingFines extends Page implements HasForms
 
         $queued = 0;
         $userId = Auth::id();
+        $this->resetLookupBatchIfComplete();
 
         foreach ($indexes as $index) {
             $row = $this->results[$index] ?? null;
@@ -726,12 +737,135 @@ class IncomingFines extends Page implements HasForms
         }
 
         $this->selectedIds = [];
+        $this->syncLookupBatchFromQueue();
 
         Notification::make()
             ->success()
             ->title($queued.' lookup(s) queued')
             ->body('Keep this page open — one Find driver runs every few seconds. Status updates as each finishes.')
             ->send();
+    }
+
+    /**
+     * Progress for the footer: done / total while Find driver runs.
+     *
+     * @return array{done:int,total:int,left:int,active:bool}
+     */
+    public function lookupProgress(): array
+    {
+        $this->pruneLookupBatchIds();
+
+        $total = count($this->lookupBatchIds);
+        if ($total === 0) {
+            $left = max(count($this->lookupQueueIds), $this->pendingDbLookupCount);
+            foreach ($this->results as $row) {
+                if (($row['lookup_status'] ?? '') === 'queued') {
+                    $left = max($left, 1);
+                    break;
+                }
+            }
+
+            return [
+                'done' => 0,
+                'total' => 0,
+                'left' => $left,
+                'active' => $left > 0 || $this->lookupInFlightId !== null,
+            ];
+        }
+
+        $done = 0;
+        $left = 0;
+        foreach ($this->lookupBatchIds as $id) {
+            $status = $this->lookupStatusForMessageId($id);
+            if ($status === 'queued' || ($status === null && in_array($id, $this->lookupQueueIds, true))) {
+                $left++;
+            } elseif ($status !== null) {
+                $done++;
+            } else {
+                // Not in current inbox window — count as done so progress can finish.
+                $done++;
+            }
+        }
+
+        return [
+            'done' => $done,
+            'total' => $total,
+            'left' => $left,
+            'active' => $left > 0 || $this->lookupInFlightId !== null,
+        ];
+    }
+
+    private function lookupStatusForMessageId(string $id): ?string
+    {
+        foreach ($this->results as $row) {
+            if ((string) ($row['id'] ?? '') === $id) {
+                $status = $row['lookup_status'] ?? null;
+
+                return is_string($status) ? $status : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Keep batch ids in sync with queued + in-flight rows (resume / Find driver).
+     */
+    private function syncLookupBatchFromQueue(): void
+    {
+        foreach ($this->lookupQueueIds as $id) {
+            $id = trim((string) $id);
+            if ($id !== '' && ! in_array($id, $this->lookupBatchIds, true)) {
+                $this->lookupBatchIds[] = $id;
+            }
+        }
+
+        foreach ($this->results as $row) {
+            if (($row['lookup_status'] ?? '') !== 'queued') {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? ''));
+            if ($id !== '' && ! in_array($id, $this->lookupBatchIds, true)) {
+                $this->lookupBatchIds[] = $id;
+            }
+        }
+
+        if ($this->lookupInFlightId !== null
+            && ! in_array($this->lookupInFlightId, $this->lookupBatchIds, true)) {
+            $this->lookupBatchIds[] = $this->lookupInFlightId;
+        }
+    }
+
+    private function pruneLookupBatchIds(): void
+    {
+        // Drop empty ids only; keep finished ids so done/total stays on screen until next batch.
+        $this->lookupBatchIds = array_values(array_filter(
+            $this->lookupBatchIds,
+            static fn (string $id): bool => trim($id) !== ''
+        ));
+    }
+
+    /**
+     * Start a fresh progress counter when the previous batch has fully finished.
+     */
+    private function resetLookupBatchIfComplete(): void
+    {
+        if ($this->lookupBatchIds === []) {
+            return;
+        }
+
+        foreach ($this->lookupBatchIds as $id) {
+            $status = $this->lookupStatusForMessageId($id);
+            if ($status === 'queued' || ($status === null && in_array($id, $this->lookupQueueIds, true))) {
+                return;
+            }
+        }
+
+        if ($this->lookupInFlightId !== null || $this->lookupQueueIds !== []) {
+            return;
+        }
+
+        $this->lookupBatchIds = [];
     }
 
     /**
@@ -744,6 +878,7 @@ class IncomingFines extends Page implements HasForms
         // Refresh finished rows from DB before starting another.
         $this->enrichResultsFromDb();
         $this->rehydrateLookupQueueFromResults();
+        $this->syncLookupBatchFromQueue();
 
         // One in flight — wait for DB status to leave lookup_running.
         if ($this->lookupInFlightId !== null || $this->hasLookupRunningInResults()) {

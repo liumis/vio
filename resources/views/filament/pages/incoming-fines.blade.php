@@ -351,8 +351,14 @@
                             <strong style="color:#fff;">{{ $queueLeft }}</strong> Find-driver lookup(s) still queued from earlier —
                             keep this page open or hit Resume.
                         @else
-                            Find driver queue —
-                            <strong style="color:#fff;">{{ $queueLeft }}</strong> left.
+                            @php $heroProgress = $this->lookupProgress(); @endphp
+                            Find driver —
+                            @if ($heroProgress['total'] > 0)
+                                <strong style="color:#fff;">{{ $heroProgress['done'] }}/{{ $heroProgress['total'] }}</strong> done,
+                                <strong style="color:#fff;">{{ $heroProgress['left'] }}</strong> left.
+                            @else
+                                <strong style="color:#fff;">{{ $queueLeft }}</strong> left.
+                            @endif
                             Keep this page open; one lookup every few seconds.
                         @endif
                     </span>
@@ -747,6 +753,12 @@
         @endif
 
         @unless ($showPreview)
+            @php
+                $lookupProgress = $this->lookupProgress();
+                $lookupProgressActive = ($lookupProgress['total'] > 0 && $lookupProgress['active'])
+                    || ($lookupProgress['total'] === 0 && $lookupProgress['active']);
+                $lookupProgressComplete = $lookupProgress['total'] > 0 && ! $lookupProgress['active'];
+            @endphp
             <div class="vio-footer-bar fixed inset-x-0 bottom-0">
                 <div class="flex max-w-full flex-wrap items-center gap-2 px-3 py-3 lg:px-4">
                     <p class="mr-auto text-xs text-slate-500">
@@ -754,9 +766,44 @@
                     </p>
                     <x-filament::button size="sm" color="gray" wire:click="toggleSelectAll">All / None</x-filament::button>
                     <span class="hidden h-5 w-px bg-slate-200 sm:block"></span>
+                    @if ($lookupProgressActive || $lookupProgressComplete)
+                        <span
+                            class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-semibold tabular-nums"
+                            style="{{ $lookupProgressActive
+                                ? 'background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;'
+                                : 'background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;' }}"
+                            aria-live="polite"
+                            title="Find driver progress: finished / total"
+                        >
+                            @if ($lookupProgressActive)
+                                <svg class="h-4 w-4 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25"></circle>
+                                    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+                                </svg>
+                                @if ($lookupProgress['total'] > 0)
+                                    <span>{{ $lookupProgress['done'] }}/{{ $lookupProgress['total'] }}</span>
+                                    <span class="text-xs font-medium opacity-80">done</span>
+                                @else
+                                    <span>Working…</span>
+                                @endif
+                            @else
+                                <x-filament::icon icon="heroicon-o-check-circle" class="h-4 w-4 shrink-0" />
+                                <span>{{ $lookupProgress['done'] }}/{{ $lookupProgress['total'] }}</span>
+                                <span class="text-xs font-medium opacity-80">done</span>
+                            @endif
+                        </span>
+                    @endif
                     <x-filament::button size="sm" color="primary" wire:click="findRentalsSelected" wire:loading.attr="disabled" wire:target="findRentalsSelected">
-                        <span wire:loading.remove wire:target="findRentalsSelected">Find driver</span>
-                        <span wire:loading wire:target="findRentalsSelected">Queueing…</span>
+                        <span class="inline-flex items-center gap-1.5">
+                            <span wire:loading wire:target="findRentalsSelected" class="inline-flex">
+                                <svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25"></circle>
+                                    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+                                </svg>
+                            </span>
+                            <span wire:loading.remove wire:target="findRentalsSelected">Find driver</span>
+                            <span wire:loading wire:target="findRentalsSelected">Queueing…</span>
+                        </span>
                     </x-filament::button>
                 </div>
             </div>
